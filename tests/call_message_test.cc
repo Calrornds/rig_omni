@@ -169,6 +169,38 @@ int main() {
         Expect(open_calls == 0, "idle open does not call open without a protocol");
         queued();
     }
+    {
+        auto owned = std::make_shared<Protocol>(&alive);
+        Protocol* raw = owned.get();
+        PublishedIdleChannel slot = PublishIdleChannel(app, owned);
+        owned.reset();
+        std::function<void()> queued;
+        int open_calls = 0;
+        Application* seen_app = nullptr;
+        OpenIdleSlotOffMain(
+            &slot,
+            [&](Protocol* channel) {
+                open_calls++;
+                Expect(channel == raw, "idle slot opens the protocol stored in the slot");
+                return true;
+            },
+            [&](Application* self, auto callback) {
+                seen_app = self;
+                queued = std::move(callback);
+            },
+            [&](Application* self, bool opened, PublishedIdleChannel held) {
+                Expect(self == app && opened && held.app == app && held.owner && held.owner.get() == raw &&
+                           held.channel == raw && alive > 0,
+                       "idle slot delivers the slot app and owner on main");
+            });
+        Expect(open_calls == 1 && seen_app == app && slot.channel == raw && slot.owner && slot.owner.get() == raw &&
+                   alive > 0,
+               "idle slot reads the channel and app before the slot is dropped");
+        slot = {};
+        Expect(alive > 0, "idle slot keeps the protocol after the slot is cleared");
+        queued();
+        Expect(alive == 0, "idle slot callback releases the protocol when it finishes");
+    }
     std::shared_ptr<Protocol> none;
     auto absent = PublishIdleChannel(app, none);
     Expect(absent.channel == nullptr, "idle open without a protocol publishes an empty channel");

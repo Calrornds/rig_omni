@@ -102,3 +102,17 @@ void OpenIdleChannelOffMain(PublishedIdleChannel published, OpenChannel open_cha
         on_main(opened, std::move(held));
     });
 }
+
+template <class OpenChannel, class Schedule, class OnMain>
+void OpenIdleSlotOffMain(const PublishedIdleChannel* slot, OpenChannel open_channel, Schedule schedule,
+                         OnMain on_main) {
+    PublishedIdleChannel published = *slot;
+    Application* self = published.app;
+    OpenIdleChannelOffMain(
+        std::move(published),
+        std::move(open_channel),
+        [self, schedule = std::move(schedule)](auto callback) { schedule(self, std::move(callback)); },
+        [self, on_main = std::move(on_main)](bool opened, PublishedIdleChannel held) {
+            on_main(self, opened, std::move(held));
+        });
+}
