@@ -14,3 +14,12 @@ ts	phase	decision	why	evidence	result
 2026-12-06T21:40:00Z	idf	did not build any board	where.exe idf.py found no ESP-IDF	where.exe idf.py	unproven on device
 2026-12-06T21:48:00Z	commit	landed the fix on top of the failing tests	the failing tests are the previous commit	commit 1bf78df	tests green
 2026-12-06T21:55:00Z	review	clear the published idle channel inside the scheduled callback	the global kept a protocol after the task, so a later reset did not destroy it	main/application.cc idle_open_channel = {}	open
+2026-12-12T02:50:00Z	start	continued CAL-1125 after commit 05f911d. This run did not write 2026-12-05T00:05:00Z through 2026-12-06T21:55:00Z	a bulk overwrite of this file was reverted so the older rows stay	git checkout -- decisions.tsv, commit 05f911d	restored
+2026-12-12T02:51:00Z	repro	cleared the slot inside IdleOpenTask and the old host test still passed	the host binary does not compile application.cc	tests/run_call_message_test.bat	all passed, exit 0
+2026-12-12T02:52:00Z	red	a clear of the slot before the copy failed the new host test	that is the behavior the ticket asks the test to catch	tests/run_call_message_test.bat	3 failed, exit 1
+2026-12-12T02:53:00Z	red	replacing the copied channel and app also failed the new host test	an overwrite of the snapshot has to fail the same way	tests/run_call_message_test.bat	3 failed, exit 1
+2026-12-12T02:54:00Z	green	removed those edits and the host test passed on commit 05f911d	the kept handoff copies the slot and then opens	commit 05f911d	all passed, exit 0
+2026-12-12T02:55:00Z	type	the slot argument is const so the helper cannot assign through it	a clear of the slot inside the helper should fail at compile time	main/protocols/session_policy.h OpenIdleSlotOffMain	open
+2026-12-12T02:56:00Z	test	the host test now checks owner, app, and that the slot is still full when the call returns	the callback must receive the protocol that was in the slot	tests/call_message_test.cc	open
+2026-12-12T02:57:00Z	idf	did not build Puppy, Arm, Hover, or Tars	where.exe idf.py found no ESP-IDF on this machine	where.exe idf.py	unproven on device
+2026-12-12T02:58:00Z	green	host test passed with the const slot and the tighter asserts	the open still receives the protocol that was in the slot	tests/run_call_message_test.bat	all passed, exit 0

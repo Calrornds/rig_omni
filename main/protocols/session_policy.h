@@ -104,7 +104,8 @@ void OpenIdleChannelOffMain(PublishedIdleChannel published, OpenChannel open_cha
 }
 
 template <class OpenChannel, class Schedule, class OnMain>
-void OpenIdleSlotOffMain(PublishedIdleChannel* slot, OpenChannel open_channel, Schedule schedule, OnMain on_main) {
+void OpenIdleSlotOffMain(const PublishedIdleChannel* slot, OpenChannel open_channel, Schedule schedule,
+                         OnMain on_main) {
     PublishedIdleChannel published = *slot;
     Application* self = published.app;
     OpenIdleChannelOffMain(

@@ -189,10 +189,12 @@ int main() {
                 queued = std::move(callback);
             },
             [&](Application* self, bool opened, PublishedIdleChannel held) {
-                Expect(self == app && opened && held.channel == raw && alive > 0,
+                Expect(self == app && opened && held.app == app && held.owner && held.owner.get() == raw &&
+                           held.channel == raw && alive > 0,
                        "idle slot delivers the slot app and owner on main");
             });
-        Expect(open_calls == 1 && seen_app == app && alive > 0,
+        Expect(open_calls == 1 && seen_app == app && slot.channel == raw && slot.owner && slot.owner.get() == raw &&
+                   alive > 0,
                "idle slot reads the channel and app before the slot is dropped");
         slot = {};
         Expect(alive > 0, "idle slot keeps the protocol after the slot is cleared");
