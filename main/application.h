@@ -179,7 +179,7 @@ private:
     void ContinueOpenAudioChannel(ListeningMode mode);
     void ContinueWakeWordInvoke(const std::string& wake_word);
     void MaintainIdleSession();
-    static void IdleOpenTask(void* arg);
+    friend struct IdleOpenFirmwareOps;
     void ArmSessionRetry();
     void BeginCallListening();
     void ApplyBridgeControl(BridgeControl control);

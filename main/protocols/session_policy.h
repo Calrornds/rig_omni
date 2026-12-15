@@ -116,3 +116,16 @@ void OpenIdleSlotOffMain(const PublishedIdleChannel* slot, OpenChannel open_chan
             on_main(self, opened, std::move(held));
         });
 }
+
+template <class Ops>
+void IdleOpenTask(void* arg) {
+    const PublishedIdleChannel* slot = static_cast<const PublishedIdleChannel*>(arg);
+    OpenIdleSlotOffMain(
+        slot,
+        [](Protocol* channel) { return Ops::Open(channel); },
+        [](Application* self, auto callback) { Ops::Schedule(self, std::move(callback)); },
+        [](Application* self, bool opened, PublishedIdleChannel held) {
+            Ops::Finish(self, opened, std::move(held));
+        });
+    Ops::End();
+}
