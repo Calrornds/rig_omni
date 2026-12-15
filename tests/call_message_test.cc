@@ -29,6 +29,39 @@ struct CanPublish {
 
 struct OtherChannel {};
 
+struct IdleOpenHostOps {
+    static inline int opens = 0;
+    static inline Protocol* seen = nullptr;
+    static inline Application* schedule_app = nullptr;
+    static inline Application* finish_app = nullptr;
+    static inline bool opened = false;
+    static inline int ends = 0;
+    static inline bool held_owner = false;
+    static inline Protocol* held_channel = nullptr;
+    static inline std::function<void()> queued;
+
+    static bool Open(Protocol* channel) {
+        opens++;
+        seen = channel;
+        return true;
+    }
+
+    template <class Callback>
+    static void Schedule(Application* self, Callback callback) {
+        schedule_app = self;
+        queued = std::move(callback);
+    }
+
+    static void Finish(Application* self, bool was_opened, PublishedIdleChannel published) {
+        finish_app = self;
+        opened = was_opened;
+        held_owner = static_cast<bool>(published.owner);
+        held_channel = published.channel;
+    }
+
+    static void End() { ends++; }
+};
+
 namespace {
 
 int failures = 0;
@@ -200,6 +233,28 @@ int main() {
         Expect(alive > 0, "idle slot keeps the protocol after the slot is cleared");
         queued();
         Expect(alive == 0, "idle slot callback releases the protocol when it finishes");
+    }
+    {
+        auto owned = std::make_shared<Protocol>(&alive);
+        Protocol* raw = owned.get();
+        PublishedIdleChannel slot = PublishIdleChannel(app, owned);
+        owned.reset();
+        IdleOpenHostOps::opens = 0;
+        IdleOpenHostOps::ends = 0;
+        IdleOpenHostOps::seen = nullptr;
+        IdleOpenHostOps::queued = nullptr;
+        IdleOpenTask<IdleOpenHostOps>(static_cast<void*>(&slot));
+        Expect(IdleOpenHostOps::opens == 1 && IdleOpenHostOps::seen == raw && IdleOpenHostOps::schedule_app == app &&
+                   IdleOpenHostOps::ends == 1 && slot.channel == raw && slot.owner && slot.owner.get() == raw &&
+                   alive > 0,
+               "idle task opens the protocol stored in the slot");
+        slot = {};
+        Expect(alive > 0, "idle task keeps the protocol after the slot is cleared");
+        IdleOpenHostOps::queued();
+        Expect(IdleOpenHostOps::finish_app == app && IdleOpenHostOps::opened && IdleOpenHostOps::held_owner &&
+                   IdleOpenHostOps::held_channel == raw,
+               "idle task delivers the slot owner on main");
+        Expect(alive == 0, "idle task callback releases the protocol when it finishes");
     }
     std::shared_ptr<Protocol> none;
     auto absent = PublishIdleChannel(app, none);

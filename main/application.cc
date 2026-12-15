@@ -1306,34 +1306,38 @@ void Application::ArmSessionRetry() {
     }
 }
 
-void Application::IdleOpenTask(void* arg) {
-    OpenIdleSlotOffMain(
-        static_cast<PublishedIdleChannel*>(arg),
-        [](Protocol* channel) { return channel->OpenAudioChannel(); },
-        [](Application* self, auto callback) { self->Schedule(std::move(callback)); },
-        [](Application* self, bool opened, PublishedIdleChannel published) {
-            Protocol* held = published.channel;
-            self->opening_idle_session_.store(false);
-            self->idle_open_task_ = nullptr;
-            bool same = held != nullptr && self->protocol_ && self->protocol_.get() == held;
-            bool live = opened && same && held->IsAudioChannelOpened() && self->network_up_ &&
-                        self->GetDeviceState() == kDeviceStateIdle;
-            if (!live) {
-                if (opened && held != nullptr && held->IsAudioChannelOpened()) {
-                    held->CloseAudioChannel();
-                } else if (self->idle_websocket_ && self->network_up_ && self->GetDeviceState() == kDeviceStateIdle &&
-                           self->session_retry_wait_ == 0) {
-                    self->ArmSessionRetry();
-                }
-            } else {
-                self->session_was_open_ = true;
-                self->session_retry_wait_ = 0;
-                self->session_stable_ticks_ = 0;
+struct IdleOpenFirmwareOps {
+    static bool Open(Protocol* channel) { return channel->OpenAudioChannel(); }
+
+    template <class Callback>
+    static void Schedule(Application* self, Callback callback) {
+        self->Schedule(std::move(callback));
+    }
+
+    static void Finish(Application* self, bool opened, PublishedIdleChannel published) {
+        Protocol* held = published.channel;
+        self->opening_idle_session_.store(false);
+        self->idle_open_task_ = nullptr;
+        bool same = held != nullptr && self->protocol_ && self->protocol_.get() == held;
+        bool live = opened && same && held->IsAudioChannelOpened() && self->network_up_ &&
+                    self->GetDeviceState() == kDeviceStateIdle;
+        if (!live) {
+            if (opened && held != nullptr && held->IsAudioChannelOpened()) {
+                held->CloseAudioChannel();
+            } else if (self->idle_websocket_ && self->network_up_ && self->GetDeviceState() == kDeviceStateIdle &&
+                       self->session_retry_wait_ == 0) {
+                self->ArmSessionRetry();
             }
-            idle_open_channel = {};
-        });
-    vTaskDelete(NULL);
-}
+        } else {
+            self->session_was_open_ = true;
+            self->session_retry_wait_ = 0;
+            self->session_stable_ticks_ = 0;
+        }
+        idle_open_channel = {};
+    }
+
+    static void End() { vTaskDelete(NULL); }
+};
 
 void Application::MaintainIdleSession() {
 #if CONFIG_BOARD_TYPE_PUPPY
@@ -1387,7 +1391,8 @@ void Application::MaintainIdleSession() {
         }
         opening_idle_session_.store(true);
         idle_open_channel = PublishIdleChannel(this, protocol_);
-        if (xTaskCreate(IdleOpenTask, "idle_open", 8192, &idle_open_channel, 2, &idle_open_task_) != pdPASS) {
+        if (xTaskCreate(IdleOpenTask<IdleOpenFirmwareOps>, "idle_open", 8192, &idle_open_channel, 2,
+                        &idle_open_task_) != pdPASS) {
             opening_idle_session_.store(false);
             idle_open_task_ = nullptr;
             idle_open_channel = {};
