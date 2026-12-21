@@ -4,6 +4,7 @@
 
 #include "rig_blocks_ble.h"
 
+#include "rig_blocks_link.h"
 #include "rig_repl.h"
 #include "robot.h"
 #include "robot_action.h"
@@ -39,11 +40,8 @@ static ble_uuid128_t g_tx_uuid = BLE_UUID128_INIT(
     kRigBlocksUuidTx[8], kRigBlocksUuidTx[9], kRigBlocksUuidTx[10], kRigBlocksUuidTx[11],
     kRigBlocksUuidTx[12], kRigBlocksUuidTx[13], kRigBlocksUuidTx[14], kRigBlocksUuidTx[15]);
 
-static uint16_t g_rx_handle = 0;
-static uint16_t g_tx_handle = 0;
-static uint16_t g_conn_handle = BLE_HS_CONN_HANDLE_NONE;
-static bool g_accepting = false;
-static unsigned g_applied_seq = 0;
+static_assert(kRigBlocksConnNone == BLE_HS_CONN_HANDLE_NONE,
+              "link conn sentinel must match NimBLE");
 
 static void rig_blocks_log_heap() {
     size_t internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
@@ -54,10 +52,9 @@ static void rig_blocks_log_heap() {
 
 static void rig_blocks_apply() {
     RigReplMotion motion = RigReplMotionNow();
-    if (motion.seq == g_applied_seq) {
+    if (!RigBlocksLinkClaimSeq(motion.seq)) {
         return;
     }
-    g_applied_seq = motion.seq;
     switch (motion.effect) {
         case kRigEffectStand:
             Clear_State(2);
@@ -88,46 +85,40 @@ static void rig_blocks_apply() {
     }
 }
 
-static void rig_blocks_flush();
-
-static void rig_blocks_flush_from_script(void* user) {
+static int rig_blocks_notify(uint16_t conn, uint16_t tx, const uint8_t* data, size_t len,
+                             void* user) {
     (void)user;
-    ble_hs_lock();
-    rig_blocks_flush();
-    ble_hs_unlock();
+    struct os_mbuf* om = ble_hs_mbuf_from_flat(data, static_cast<uint16_t>(len));
+    if (om == nullptr) {
+        ESP_LOGW(TAG, "notify alloc failed bytes=%u", static_cast<unsigned>(len));
+        return -1;
+    }
+    int rc = ble_gatts_notify_custom(conn, tx, om);
+    if (rc != 0) {
+        ESP_LOGW(TAG, "notify failed rc=%d bytes=%u", rc, static_cast<unsigned>(len));
+    }
+    return rc;
 }
 
 static void rig_blocks_flush() {
-    if (!g_accepting || g_conn_handle == BLE_HS_CONN_HANDLE_NONE || g_tx_handle == 0) {
-        RigReplDiscardPending();
-        return;
-    }
-    uint8_t buf[244];
-    size_t n = 0;
-    while ((n = RigReplDrain(buf, sizeof(buf))) > 0) {
-        struct os_mbuf* om = ble_hs_mbuf_from_flat(buf, n);
-        if (om == nullptr) {
-            ESP_LOGW(TAG, "notify alloc failed bytes=%u", static_cast<unsigned>(n));
-            RigReplDiscardPending();
-            return;
-        }
-        int rc = ble_gatts_notify_custom(g_conn_handle, g_tx_handle, om);
-        if (rc != 0) {
-            ESP_LOGW(TAG, "notify failed rc=%d bytes=%u", rc, static_cast<unsigned>(n));
-            RigReplDiscardPending();
-            return;
-        }
-    }
+    // The link mutex is not held here. ble_gatts_notify_custom takes NimBLE's
+    // host lock, and a GAP/GATT callback may already be on that path.
+    RigBlocksFlush(rig_blocks_notify, nullptr);
+}
+
+static void rig_blocks_flush_from_script(void* user) {
+    (void)user;
+    rig_blocks_flush();
 }
 
 static int rig_blocks_access(uint16_t conn_handle, uint16_t attr_handle,
                              struct ble_gatt_access_ctxt* ctxt, void* arg) {
     (void)conn_handle;
     (void)arg;
-    if (!g_accepting || ctxt == nullptr || ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
+    if (ctxt == nullptr || ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) {
         return 0;
     }
-    if (attr_handle != g_rx_handle || ctxt->om == nullptr) {
+    if (!RigBlocksLinkAcceptsWrite(attr_handle) || ctxt->om == nullptr) {
         return 0;
     }
     uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
@@ -158,13 +149,13 @@ static const struct ble_gatt_svc_def g_svcs[] = {
                 .uuid = &g_rx_uuid.u,
                 .access_cb = rig_blocks_access,
                 .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
-                .val_handle = &g_rx_handle,
+                .val_handle = RigBlocksRxHandleSlot(),
             },
             {
                 .uuid = &g_tx_uuid.u,
                 .access_cb = rig_blocks_access,
                 .flags = BLE_GATT_CHR_F_NOTIFY,
-                .val_handle = &g_tx_handle,
+                .val_handle = RigBlocksTxHandleSlot(),
             },
             {0},
         },
@@ -177,8 +168,7 @@ const struct ble_gatt_svc_def* rig_blocks_gatt_services() {
 }
 
 void rig_blocks_on_start() {
-    g_accepting = true;
-    g_applied_seq = 0;
+    RigBlocksLinkOnStart();
     RigReplReset();
     RigReplSetNotifyMax(20);
     RigReplSetFlush(rig_blocks_flush_from_script, nullptr);
@@ -186,14 +176,14 @@ void rig_blocks_on_start() {
 }
 
 void rig_blocks_on_stop() {
-    g_accepting = false;
+    RigBlocksLinkSetAccepting(false);
     RigReplOnDisconnect();
     rig_blocks_apply();
-    g_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    RigBlocksLinkClearConn();
 }
 
 void rig_blocks_on_connect(uint16_t conn_handle) {
-    g_conn_handle = conn_handle;
+    RigBlocksLinkSetConn(conn_handle);
     rig_blocks_log_heap();
     RigReplOnConnect();
     rig_blocks_flush();
@@ -203,11 +193,11 @@ void rig_blocks_on_disconnect() {
     rig_blocks_log_heap();
     RigReplOnDisconnect();
     rig_blocks_apply();
-    g_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    RigBlocksLinkClearConn();
 }
 
 void rig_blocks_on_subscribe(uint16_t attr_handle, int cur_notify) {
-    if (!g_accepting || attr_handle != g_tx_handle || !cur_notify) {
+    if (!RigBlocksLinkSubscribed(attr_handle, cur_notify)) {
         return;
     }
     RigReplOnSubscribe();
