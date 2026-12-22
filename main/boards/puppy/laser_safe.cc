@@ -99,6 +99,18 @@ int64_t NowMs() {
     return esp_timer_get_time() / 1000;
 }
 
+void Lock() {
+    if (g_lock != nullptr) {
+        xSemaphoreTake(g_lock, portMAX_DELAY);
+    }
+}
+
+void Unlock() {
+    if (g_lock != nullptr) {
+        xSemaphoreGive(g_lock);
+    }
+}
+
 void WriteLevel(int on) {
     int level = on ? 1 : 0;
     gpio_set_level(LASER_GPIO, level);
@@ -106,9 +118,11 @@ void WriteLevel(int on) {
 }
 
 void WriteIfGen(uint32_t gen, int on) {
+    Lock();
     if (g_gen.load() == gen) {
         WriteLevel(on);
     }
+    Unlock();
 }
 
 void StopWatchdog() {
@@ -130,6 +144,19 @@ void CancelWork() {
     NotifyWorker();
 }
 
+void ForceOffLocked() {
+    CancelWork();
+    WriteLevel(0);
+}
+
+TickType_t TicksForMs(int slice_ms) {
+    if (slice_ms <= 0) {
+        return 0;
+    }
+    TickType_t ticks = pdMS_TO_TICKS(slice_ms);
+    return ticks == 0 ? 1 : ticks;
+}
+
 bool WaitMs(uint32_t gen, int ms) {
     int64_t deadline = NowMs() + ms;
     while (NowMs() < deadline) {
@@ -141,7 +168,7 @@ bool WaitMs(uint32_t gen, int ms) {
             break;
         }
         int slice = left > 20 ? 20 : static_cast<int>(left);
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(slice));
+        ulTaskNotifyTake(pdTRUE, TicksForMs(slice));
     }
     return g_gen.load() == gen;
 }
@@ -185,12 +212,15 @@ void Worker(void*) {
 }
 
 void OnWatchdog(void*) {
+    Lock();
     uint32_t armed = g_watch_gen.load();
     if (g_gen.load() != armed) {
+        Unlock();
         return;
     }
     ESP_LOGI(TAG, "duration watchdog: GPIO %d = 0", LASER_GPIO);
-    LaserSafeForceOff();
+    ForceOffLocked();
+    Unlock();
 }
 
 void EnsureReady() {
@@ -221,14 +251,9 @@ void LaserSafeInit() {
 }
 
 void LaserSafeForceOff() {
-    if (g_lock != nullptr) {
-        xSemaphoreTake(g_lock, portMAX_DELAY);
-    }
-    CancelWork();
-    WriteLevel(0);
-    if (g_lock != nullptr) {
-        xSemaphoreGive(g_lock);
-    }
+    Lock();
+    ForceOffLocked();
+    Unlock();
 }
 
 void LaserSafeSetLevel(int on) {
@@ -237,14 +262,10 @@ void LaserSafeSetLevel(int on) {
         LaserSafeForceOff();
         return;
     }
-    if (g_lock != nullptr) {
-        xSemaphoreTake(g_lock, portMAX_DELAY);
-    }
+    Lock();
     CancelWork();
     WriteLevel(1);
-    if (g_lock != nullptr) {
-        xSemaphoreGive(g_lock);
-    }
+    Unlock();
 }
 
 int LaserSafeLevel() {
@@ -269,16 +290,11 @@ const char* LaserSafeControl(int mode, int duration_s, const char* pattern) {
         return "Laser pattern exceeds safe limits";
     }
 
-    if (g_lock != nullptr) {
-        xSemaphoreTake(g_lock, portMAX_DELAY);
-    }
+    Lock();
 
     if (mode == 0) {
-        CancelWork();
-        WriteLevel(0);
-        if (g_lock != nullptr) {
-            xSemaphoreGive(g_lock);
-        }
+        ForceOffLocked();
+        Unlock();
         return nullptr;
     }
 
@@ -289,9 +305,7 @@ const char* LaserSafeControl(int mode, int duration_s, const char* pattern) {
         g_off_ms.store(spec.off_ms);
         g_cmd.store(static_cast<int>(LaserCmd::Pattern));
         NotifyWorker();
-        if (g_lock != nullptr) {
-            xSemaphoreGive(g_lock);
-        }
+        Unlock();
         return nullptr;
     }
 
@@ -302,17 +316,13 @@ const char* LaserSafeControl(int mode, int duration_s, const char* pattern) {
             g_watch_gen.store(g_gen.load());
             ESP_ERROR_CHECK(esp_timer_start_once(g_watchdog, static_cast<uint64_t>(duration_s) * 1000000ULL));
         }
-        if (g_lock != nullptr) {
-            xSemaphoreGive(g_lock);
-        }
+        Unlock();
         return nullptr;
     }
 
     int64_t now_ms = NowMs();
     if (!LaserSafeMode2Allowed(now_ms, g_last_mode2_ms)) {
-        if (g_lock != nullptr) {
-            xSemaphoreGive(g_lock);
-        }
+        Unlock();
         return "Wait 1000 ms between laser mode 2 calls";
     }
     g_last_mode2_ms = now_ms;
@@ -320,9 +330,7 @@ const char* LaserSafeControl(int mode, int duration_s, const char* pattern) {
     WriteLevel(0);
     g_cmd.store(static_cast<int>(LaserCmd::Mode2));
     NotifyWorker();
-    if (g_lock != nullptr) {
-        xSemaphoreGive(g_lock);
-    }
+    Unlock();
     return nullptr;
 }
 
