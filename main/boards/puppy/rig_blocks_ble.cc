@@ -140,25 +140,27 @@ static int rig_blocks_access(uint16_t conn_handle, uint16_t attr_handle,
     return 0;
 }
 
+static const struct ble_gatt_chr_def g_chrs[] = {
+    {
+        .uuid = &g_rx_uuid.u,
+        .access_cb = rig_blocks_access,
+        .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
+        .val_handle = RigBlocksRxHandleSlot(),
+    },
+    {
+        .uuid = &g_tx_uuid.u,
+        .access_cb = rig_blocks_access,
+        .flags = BLE_GATT_CHR_F_NOTIFY,
+        .val_handle = RigBlocksTxHandleSlot(),
+    },
+    {0},
+};
+
 static const struct ble_gatt_svc_def g_svcs[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
         .uuid = &g_svc_uuid.u,
-        .characteristics = (struct ble_gatt_chr_def[]){
-            {
-                .uuid = &g_rx_uuid.u,
-                .access_cb = rig_blocks_access,
-                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
-                .val_handle = RigBlocksRxHandleSlot(),
-            },
-            {
-                .uuid = &g_tx_uuid.u,
-                .access_cb = rig_blocks_access,
-                .flags = BLE_GATT_CHR_F_NOTIFY,
-                .val_handle = RigBlocksTxHandleSlot(),
-            },
-            {0},
-        },
+        .characteristics = g_chrs,
     },
     {0},
 };

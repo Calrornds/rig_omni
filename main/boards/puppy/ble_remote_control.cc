@@ -71,27 +71,29 @@ static int ble_remote_gatt_access_cb(uint16_t conn_handle, uint16_t attr_handle,
 }
 
 // GATT 服务定义
+static const struct ble_gatt_chr_def g_gatt_chrs[] = {
+    {
+        // RX Characteristic (Notify/Read): 设备 -> APP
+        .uuid = &REMOTE_CHAR_RX_UUID.u,
+        .access_cb = ble_remote_gatt_access_cb,
+        .flags = BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_READ,
+        .val_handle = &g_char_rx_handle,
+    },
+    {
+        // TX Characteristic (Write/Write_NR): APP -> 设备
+        .uuid = &REMOTE_CHAR_TX_UUID.u,
+        .access_cb = ble_remote_gatt_access_cb,
+        .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
+        .val_handle = &g_char_tx_handle,
+    },
+    {0}  // 结束标记
+};
+
 static const struct ble_gatt_svc_def g_gatt_services[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
         .uuid = &REMOTE_SERVICE_UUID.u,
-        .characteristics = (struct ble_gatt_chr_def[]){
-            {
-                // RX Characteristic (Notify/Read): 设备 -> APP
-                .uuid = &REMOTE_CHAR_RX_UUID.u,
-                .access_cb = ble_remote_gatt_access_cb,
-                .flags = BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_READ,
-                .val_handle = &g_char_rx_handle,
-            },
-            {
-                // TX Characteristic (Write/Write_NR): APP -> 设备
-                .uuid = &REMOTE_CHAR_TX_UUID.u,
-                .access_cb = ble_remote_gatt_access_cb,
-                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
-                .val_handle = &g_char_tx_handle,
-            },
-            {0}  // 结束标记
-        },
+        .characteristics = g_gatt_chrs,
     },
     {0}  // 结束标记
 };

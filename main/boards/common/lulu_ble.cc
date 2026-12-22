@@ -52,27 +52,29 @@ static int lulu_gatt_access_cb(uint16_t conn_handle, uint16_t attr_handle,
 }
 
 // GATT 服务定义
+static const struct ble_gatt_chr_def lulu_gatt_chrs[] = {
+    {
+        // RX Characteristic (Notify/Read): 设备 -> APP
+        .uuid = &LULU_CHAR_RX_UUID.u,
+        .access_cb = lulu_gatt_access_cb,
+        .flags = BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_READ,
+        .val_handle = &lulu_char_rx_val_handle,
+    },
+    {
+        // TX Characteristic (Write/Write_NR): APP -> 设备
+        .uuid = &LULU_CHAR_TX_UUID.u,
+        .access_cb = lulu_gatt_access_cb,
+        .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
+        .val_handle = &lulu_char_tx_val_handle,
+    },
+    { 0 } // 结束标记
+};
+
 static const struct ble_gatt_svc_def lulu_gatt_svcs[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
         .uuid = &LULU_SERVICE_UUID.u,
-        .characteristics = (struct ble_gatt_chr_def[]) {
-            {
-                // RX Characteristic (Notify/Read): 设备 -> APP
-                .uuid = &LULU_CHAR_RX_UUID.u,
-                .access_cb = lulu_gatt_access_cb,
-                .flags = BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_READ,
-                .val_handle = &lulu_char_rx_val_handle,
-            },
-            {
-                // TX Characteristic (Write/Write_NR): APP -> 设备
-                .uuid = &LULU_CHAR_TX_UUID.u,
-                .access_cb = lulu_gatt_access_cb,
-                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
-                .val_handle = &lulu_char_tx_val_handle,
-            },
-            { 0 } // 结束标记
-        },
+        .characteristics = lulu_gatt_chrs,
     },
     { 0 } // 结束标记
 };
