@@ -1,6 +1,7 @@
 #include "groki_wake.h"
 
 #include <cstring>
+#include <mutex>
 
 namespace {
 
@@ -15,6 +16,7 @@ struct WakeState {
     const char* last_emotion;
 };
 
+std::mutex g_lock;
 WakeState g_wake{
     GrokiWakePhase::Idle,
     GrokiWakeCancelReason::None,
@@ -26,7 +28,7 @@ WakeState g_wake{
     nullptr,
 };
 
-GrokiWakeFrame EmptyFrame() {
+GrokiWakeFrame EmptyFrameLocked() {
     GrokiWakeFrame frame{};
     frame.phase = g_wake.phase;
     frame.cancel_reason = g_wake.cancel_reason;
@@ -38,14 +40,18 @@ GrokiWakeFrame EmptyFrame() {
     return frame;
 }
 
-GrokiWakeCancelReason CancelFromGates(const GrokiWakeGates& gates) {
+bool LowBatteryLocked(const GrokiWakeGates& gates) {
+    return gates.battery_known && gates.battery_percent < kGrokiWakeLowBatteryPercent;
+}
+
+GrokiWakeCancelReason CancelFromGatesLocked(const GrokiWakeGates& gates) {
     if (gates.emergency_stop) {
         return GrokiWakeCancelReason::Stop;
     }
     if (gates.interaction) {
         return GrokiWakeCancelReason::Interaction;
     }
-    if (GrokiWakeLowBattery(gates)) {
+    if (LowBatteryLocked(gates)) {
         return GrokiWakeCancelReason::LowBattery;
     }
     if (gates.calibration_or_safe) {
@@ -54,7 +60,7 @@ GrokiWakeCancelReason CancelFromGates(const GrokiWakeGates& gates) {
     return GrokiWakeCancelReason::None;
 }
 
-void ApplyCancel(GrokiWakeCancelReason reason) {
+void ApplyCancelLocked(GrokiWakeCancelReason reason) {
     g_wake.phase = GrokiWakePhase::Cancelled;
     g_wake.cancel_reason = reason;
     g_wake.owns_display = false;
@@ -65,7 +71,7 @@ bool EyesHaveOpened(int elapsed_ms) {
     return elapsed_ms >= kGrokiWakeOpenEndMs;
 }
 
-bool EmotionChanged(const char* emotion) {
+bool EmotionChangedLocked(const char* emotion) {
     if (emotion == nullptr) {
         return g_wake.last_emotion != nullptr;
     }
@@ -75,9 +81,12 @@ bool EmotionChanged(const char* emotion) {
     return std::strcmp(emotion, g_wake.last_emotion) != 0;
 }
 
-}  // namespace
+bool ActiveLocked() {
+    return g_wake.started && g_wake.phase != GrokiWakePhase::Done &&
+           g_wake.phase != GrokiWakePhase::Cancelled && g_wake.phase != GrokiWakePhase::Idle;
+}
 
-void GrokiWakeReset() {
+void ResetLocked() {
     g_wake = WakeState{
         GrokiWakePhase::Idle,
         GrokiWakeCancelReason::None,
@@ -90,8 +99,30 @@ void GrokiWakeReset() {
     };
 }
 
+int ElapsedLocked(int64_t now_ms) {
+    if (!g_wake.started) {
+        return 0;
+    }
+    int64_t elapsed = now_ms - g_wake.start_ms;
+    if (elapsed < 0) {
+        return 0;
+    }
+    if (elapsed > 60000) {
+        return 60000;
+    }
+    return static_cast<int>(elapsed);
+}
+
+}  // namespace
+
+void GrokiWakeReset() {
+    std::lock_guard<std::mutex> lock(g_lock);
+    ResetLocked();
+}
+
 void GrokiWakeStart(int64_t now_ms) {
-    GrokiWakeReset();
+    std::lock_guard<std::mutex> lock(g_lock);
+    ResetLocked();
     g_wake.started = true;
     g_wake.start_ms = now_ms;
     g_wake.phase = GrokiWakePhase::Sleeping;
@@ -155,20 +186,12 @@ GrokiWakePhase GrokiWakePhaseAtElapsed(int elapsed_ms) {
 }
 
 int GrokiWakeElapsedMs(int64_t now_ms) {
-    if (!g_wake.started) {
-        return 0;
-    }
-    int64_t elapsed = now_ms - g_wake.start_ms;
-    if (elapsed < 0) {
-        return 0;
-    }
-    if (elapsed > 60000) {
-        return 60000;
-    }
-    return static_cast<int>(elapsed);
+    std::lock_guard<std::mutex> lock(g_lock);
+    return ElapsedLocked(now_ms);
 }
 
 void GrokiWakeCancel(GrokiWakeCancelReason reason) {
+    std::lock_guard<std::mutex> lock(g_lock);
     if (!g_wake.started || g_wake.phase == GrokiWakePhase::Done ||
         g_wake.phase == GrokiWakePhase::Cancelled) {
         return;
@@ -176,15 +199,17 @@ void GrokiWakeCancel(GrokiWakeCancelReason reason) {
     if (reason == GrokiWakeCancelReason::None) {
         reason = GrokiWakeCancelReason::Interaction;
     }
-    ApplyCancel(reason);
+    ApplyCancelLocked(reason);
 }
 
 void GrokiWakeYieldDisplay() {
+    std::lock_guard<std::mutex> lock(g_lock);
     g_wake.owns_display = false;
 }
 
 GrokiWakeFrame GrokiWakeTick(int64_t now_ms, const GrokiWakeGates& gates) {
-    GrokiWakeFrame frame = EmptyFrame();
+    std::lock_guard<std::mutex> lock(g_lock);
+    GrokiWakeFrame frame = EmptyFrameLocked();
     if (!g_wake.started || g_wake.phase == GrokiWakePhase::Idle) {
         return frame;
     }
@@ -193,13 +218,14 @@ GrokiWakeFrame GrokiWakeTick(int64_t now_ms, const GrokiWakeGates& gates) {
         return frame;
     }
 
-    const GrokiWakeCancelReason cancel = CancelFromGates(gates);
+    const GrokiWakeCancelReason cancel = CancelFromGatesLocked(gates);
     if (cancel != GrokiWakeCancelReason::None) {
-        ApplyCancel(cancel);
+        const bool owned = g_wake.owns_display;
+        ApplyCancelLocked(cancel);
         frame.phase = g_wake.phase;
         frame.cancel_reason = g_wake.cancel_reason;
         frame.finished = true;
-        if (cancel == GrokiWakeCancelReason::LowBattery) {
+        if (cancel == GrokiWakeCancelReason::LowBattery && owned) {
             frame.emotion = "sleepy";
             frame.apply_emotion = true;
             g_wake.last_emotion = frame.emotion;
@@ -207,13 +233,13 @@ GrokiWakeFrame GrokiWakeTick(int64_t now_ms, const GrokiWakeGates& gates) {
         return frame;
     }
 
-    const int elapsed_ms = GrokiWakeElapsedMs(now_ms);
+    const int elapsed_ms = ElapsedLocked(now_ms);
     g_wake.phase = GrokiWakePhaseAtElapsed(elapsed_ms);
     frame.phase = g_wake.phase;
     frame.cancel_reason = GrokiWakeCancelReason::None;
 
     const char* emotion = GrokiWakeEmotionForPhase(g_wake.phase);
-    if (g_wake.owns_display && EmotionChanged(emotion)) {
+    if (g_wake.owns_display && EmotionChangedLocked(emotion)) {
         frame.emotion = emotion;
         frame.apply_emotion = emotion != nullptr;
         g_wake.last_emotion = emotion;
@@ -236,18 +262,86 @@ GrokiWakeFrame GrokiWakeTick(int64_t now_ms, const GrokiWakeGates& gates) {
 }
 
 bool GrokiWakeActive() {
-    return g_wake.started && g_wake.phase != GrokiWakePhase::Done &&
-           g_wake.phase != GrokiWakePhase::Cancelled && g_wake.phase != GrokiWakePhase::Idle;
+    std::lock_guard<std::mutex> lock(g_lock);
+    return ActiveLocked();
 }
 
 bool GrokiWakeOwnsDisplay() {
-    return g_wake.owns_display && GrokiWakeActive();
+    std::lock_guard<std::mutex> lock(g_lock);
+    return g_wake.owns_display && ActiveLocked();
 }
 
 GrokiWakePhase GrokiWakePhaseNow() {
+    std::lock_guard<std::mutex> lock(g_lock);
     return g_wake.phase;
 }
 
 GrokiWakeCancelReason GrokiWakeCancelReasonNow() {
+    std::lock_guard<std::mutex> lock(g_lock);
     return g_wake.cancel_reason;
+}
+
+bool SafeToApplyEmotionLocked(const GrokiWakeFrame& frame) {
+    if (!frame.apply_emotion || frame.emotion == nullptr) {
+        return false;
+    }
+    if (frame.cancel_reason == GrokiWakeCancelReason::LowBattery) {
+        return g_wake.phase == GrokiWakePhase::Cancelled &&
+               g_wake.cancel_reason == GrokiWakeCancelReason::LowBattery;
+    }
+    if (g_wake.phase == GrokiWakePhase::Cancelled) {
+        return false;
+    }
+    if (frame.phase == GrokiWakePhase::Done) {
+        return g_wake.phase == GrokiWakePhase::Done;
+    }
+    return g_wake.owns_display && ActiveLocked();
+}
+
+bool SafeToGreetLocked(const GrokiWakeFrame& frame) {
+    if (!frame.request_greeting) {
+        return false;
+    }
+    if (g_wake.phase == GrokiWakePhase::Cancelled ||
+        g_wake.cancel_reason != GrokiWakeCancelReason::None) {
+        return false;
+    }
+    return g_wake.greeting_requested && !g_wake.greeting_given_up &&
+           (ActiveLocked() || g_wake.phase == GrokiWakePhase::Done);
+}
+
+bool GrokiWakeSafeToApplyEmotion(const GrokiWakeFrame& frame) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    return SafeToApplyEmotionLocked(frame);
+}
+
+bool GrokiWakeSafeToGreet(const GrokiWakeFrame& frame) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    return SafeToGreetLocked(frame);
+}
+
+bool GrokiWakeCommitEmotion(const GrokiWakeFrame& frame, void (*apply)(const char* emotion, void* user),
+                            void* user) {
+    if (apply == nullptr) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_lock);
+    if (!SafeToApplyEmotionLocked(frame)) {
+        return false;
+    }
+    apply(frame.emotion, user);
+    return true;
+}
+
+bool GrokiWakeCommitGreet(const GrokiWakeFrame& frame, void (*greet)(void* user), void* user) {
+    if (greet == nullptr) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(g_lock);
+    if (!SafeToGreetLocked(frame)) {
+        return false;
+    }
+    greet(user);
+    g_wake.greeting_given_up = true;
+    return true;
 }

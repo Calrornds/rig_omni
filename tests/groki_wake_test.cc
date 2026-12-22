@@ -1,7 +1,9 @@
 #include "groki_wake.h"
 
+#include <atomic>
 #include <cstring>
 #include <iostream>
+#include <thread>
 
 namespace {
 
@@ -177,6 +179,81 @@ int main() {
     GrokiWakeGates edge = ReadyGates();
     edge.battery_percent = 15;
     Expect(!GrokiWakeLowBattery(edge), "15 percent is not low");
+
+    GrokiWakeStart(0);
+    GrokiWakeTick(0, ReadyGates());
+    GrokiWakeYieldDisplay();
+    low = ReadyGates();
+    low.battery_percent = 10;
+    frame = GrokiWakeTick(40, low);
+    Expect(frame.cancel_reason == GrokiWakeCancelReason::LowBattery, "yielded low battery cancels");
+    Expect(!frame.apply_emotion, "yielded low battery does not paint sleepy");
+    Expect(!GrokiWakeSafeToApplyEmotion(frame), "yielded low battery is not safe to apply");
+
+    GrokiWakeStart(0);
+    GrokiWakeTick(0, ReadyGates());
+    cal = ReadyGates();
+    cal.calibration_or_safe = true;
+    frame = GrokiWakeTick(20, cal);
+    Expect(frame.cancel_reason == GrokiWakeCancelReason::Calibration, "calibration cancel reason");
+    Expect(!frame.apply_emotion && frame.emotion == nullptr, "calibration cancel does not paint sleepy");
+    Expect(!GrokiWakeSafeToApplyEmotion(frame), "calibration emotion is left alone");
+
+    GrokiWakeStart(0);
+    frame = GrokiWakeTick(0, ReadyGates());
+    Expect(GrokiWakeSafeToApplyEmotion(frame), "sleepy is safe while owned");
+    GrokiWakeCancel(GrokiWakeCancelReason::Stop);
+    Expect(!GrokiWakeSafeToApplyEmotion(frame), "stop after tick blocks emotion apply");
+
+    GrokiWakeStart(0);
+    GrokiWakeTick(0, InitGates());
+    frame = GrokiWakeTick(kGrokiWakeOpenEndMs, ReadyGates());
+    Expect(frame.request_greeting && GrokiWakeSafeToGreet(frame), "greeting safe before cancel");
+    GrokiWakeCancel(GrokiWakeCancelReason::Interaction);
+    Expect(!GrokiWakeSafeToGreet(frame), "interaction after tick blocks greeting");
+
+    GrokiWakeStart(0);
+    GrokiWakeTick(0, ReadyGates());
+    frame = GrokiWakeTick(kGrokiWakeOpenEndMs, ReadyGates());
+    int greet_calls = 0;
+    Expect(GrokiWakeCommitGreet(frame, [](void* user) { *static_cast<int*>(user) += 1; }, &greet_calls),
+           "first greet commit");
+    Expect(greet_calls == 1, "greet ran once");
+    Expect(!GrokiWakeCommitGreet(frame, [](void* user) { *static_cast<int*>(user) += 1; }, &greet_calls),
+           "second greet commit refused");
+    Expect(greet_calls == 1, "greet stays once");
+
+    GrokiWakeStart(0);
+    frame = GrokiWakeTick(0, ReadyGates());
+    GrokiWakeCancel(GrokiWakeCancelReason::Calibration);
+    const char* applied = nullptr;
+    Expect(!GrokiWakeCommitEmotion(
+               frame, [](const char* emotion, void* user) { *static_cast<const char**>(user) = emotion; },
+               &applied),
+           "calibration cancel blocks emotion commit");
+    Expect(applied == nullptr, "calibration commit did not overwrite");
+
+    GrokiWakeStart(0);
+    std::atomic<int> greet_races{0};
+    std::atomic<int> ticks{0};
+    auto worker = [&]() {
+        GrokiWakeGates gates = ReadyGates();
+        for (int i = 0; i < 40; ++i) {
+            GrokiWakeFrame raced = GrokiWakeTick(kGrokiWakeOpenEndMs + i, gates);
+            ticks.fetch_add(1);
+            if (raced.request_greeting) {
+                greet_races.fetch_add(1);
+            }
+        }
+    };
+    std::thread a(worker);
+    std::thread b(worker);
+    a.join();
+    b.join();
+    Expect(ticks.load() == 80, "concurrent ticks complete");
+    Expect(greet_races.load() == 1, "concurrent ticks greet once");
+    GrokiWakeCancel(GrokiWakeCancelReason::Stop);
+    Expect(!GrokiWakeActive(), "concurrent cancel leaves idle wake");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";

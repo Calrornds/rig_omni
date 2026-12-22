@@ -62,3 +62,8 @@ bool GrokiWakeGreetingAllowed(const GrokiWakeGates& gates);
 bool GrokiWakeLowBattery(const GrokiWakeGates& gates);
 const char* GrokiWakeEmotionForPhase(GrokiWakePhase phase);
 GrokiWakePhase GrokiWakePhaseAtElapsed(int elapsed_ms);
+bool GrokiWakeSafeToApplyEmotion(const GrokiWakeFrame& frame);
+bool GrokiWakeSafeToGreet(const GrokiWakeFrame& frame);
+bool GrokiWakeCommitEmotion(const GrokiWakeFrame& frame, void (*apply)(const char* emotion, void* user),
+                            void* user);
+bool GrokiWakeCommitGreet(const GrokiWakeFrame& frame, void (*greet)(void* user), void* user);
