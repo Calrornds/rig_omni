@@ -32,6 +32,7 @@
 #include "robot_action.h"
 #include "imu.h"
 #include "dog_move.h"
+#include "laser_safe.h"
 #include "rig_host.h"
 #include "rig_module.h"
 #include "rig_py.h"
@@ -40,6 +41,8 @@
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 #include <string_view>
 
 class PuppyRigHost;
@@ -292,7 +295,7 @@ private:
                 };
                 ops.cancel_move = [](void*) { DogMoveCancel(); };
                 ops.clear_state = [](void*) { Clear_State(2); };
-                ops.laser_off = [](void*) { gpio_set_level(LASER_GPIO, 0); };
+                ops.laser_off = [](void*) { LaserSafeForceOff(); };
                 ops.user = nullptr;
                 RigSafetyEmergencyStop(&ops);
                 return;
@@ -348,25 +351,13 @@ private:
         }
     }
 
-    enum class GpioMode {
-        Off = 0,
-        On = 1,
-        Toggle = 2
-    };
-
-    void ControlLaser(GpioMode mode) {
-        switch (mode) {
-            case GpioMode::Off:
-                gpio_set_level(LASER_GPIO, 0);
-                break;
-            case GpioMode::On:
-                gpio_set_level(LASER_GPIO, 1);
-                break;
-            case GpioMode::Toggle:
-                gpio_set_level(LASER_GPIO, 0);
-                ESP_LOGI(TAG, "Switch lighting modes");
-                gpio_set_level(LASER_GPIO, 1);
-                break;
+    void ControlLaser(int mode, int duration_s, const char* pattern) {
+        const char* error = LaserSafeControl(mode, duration_s, pattern);
+        if (error != nullptr) {
+            throw std::runtime_error(error);
+        }
+        if (mode == 2 && (pattern == nullptr || pattern[0] == '\0')) {
+            ESP_LOGI(TAG, "Switch lighting modes");
         }
     }
 
@@ -614,12 +605,24 @@ private:
             });
 
         mcp_server.AddTool("self.laser.control",
-            "激光剑控制: 0=关闭, 1=打开, 2=切换激光剑模式",
+            "Laser / meteor light on GPIO 46. mode: 0=off, 1=on, 2=next effect "
+            "(cuts power for kLaserModePulseOffMs=50 ms, then turns back on; wait 1000 ms between mode 2 calls). "
+            "Optional duration_s: integer 0..300, default 0 = no time limit. If mode is 1 and duration_s > 0, "
+            "firmware turns GPIO 46 off when the timer expires, even if Wi-Fi or the app drops. "
+            "Optional pattern: saludo (2 flashes 250 ms on / 200 ms off), alerta (4 flashes 200/200), "
+            "latido (3 pulses 600/400), celebracion (5 flashes 300/150). Patterns run in the background, "
+            "always finish with GPIO 46 = 0, and any new command or mode 0 cancels the previous timer or pattern. "
+            "/ Control del laser: mode 0 apaga, 1 prende, 2 cambia de efecto. duration_s auto-apaga. "
+            "pattern ejecuta un destello seguro (saludo, alerta, latido, celebracion).",
             PropertyList({
                 Property("mode", kPropertyTypeInteger, 0, 2),
+                Property("duration_s", kPropertyTypeInteger, 0, 0, 300),
+                Property("pattern", kPropertyTypeString, std::string("")),
             }),
             [this](const PropertyList& properties) -> ReturnValue {
                 int modeValue = properties["mode"].value<int>();
+                int duration_s = properties["duration_s"].value<int>();
+                const std::string pattern = properties["pattern"].value<std::string>();
                 if (modeValue < 0 || modeValue > 2) {
                     ESP_LOGE(TAG, "Invalid mode value: %d", modeValue);
                     return false;
@@ -629,7 +632,7 @@ private:
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
-                ControlLaser(static_cast<GpioMode>(applied));
+                ControlLaser(applied, duration_s, pattern.c_str());
                 return true;
             });
 
@@ -743,7 +746,8 @@ public:
         
         InitializeUart();
         InitializeLaser();
-        gpio_set_level(LASER_GPIO, 1);  // 启动时点亮激光，初始化完成后关闭
+        LaserSafeInit();
+        LaserSafeForceOff();
         
         // 初始化舵机零点（不阻塞，标定检查在 CheckCalibration 中进行）
         InitZeroPos();
@@ -849,16 +853,16 @@ public:
     }
 
     virtual void OnInitializationComplete() override {
-        gpio_set_level(LASER_GPIO, 0);  // 初始化完成，关闭激光
+        LaserSafeForceOff();
         ESP_LOGI(TAG, "Initialization complete, laser off");
     }
 
     void SetLaser(bool on) override {
-        gpio_set_level(LASER_GPIO, on ? 1 : 0);
+        LaserSafeSetLevel(on ? 1 : 0);
     }
 
     bool GetLaser() override {
-        return gpio_get_level(LASER_GPIO) == 1;
+        return LaserSafeLevel() == 1;
     }
 
     virtual void OnWifiConfigStart() override {
@@ -960,7 +964,7 @@ public:
 
     void Settle() override {
         CancelMove();
-        gpio_set_level(LASER_GPIO, 0);
+        LaserSafeForceOff();
         if (board_->display_ != nullptr) {
             board_->display_->SetEmotion("neutral");
             board_->display_->SetPreviewRgb565(nullptr, 0, 0, 0);
@@ -1071,9 +1075,9 @@ public:
         }
     }
 
-    void SetLaser(int on) override { gpio_set_level(LASER_GPIO, on ? 1 : 0); }
+    void SetLaser(int on) override { LaserSafeSetLevel(on); }
 
-    int LaserLevel() override { return gpio_get_level(LASER_GPIO) == 1 ? 1 : 0; }
+    int LaserLevel() override { return LaserSafeLevel(); }
 
     bool CameraOk() override { return board_->camera_ != nullptr; }
 

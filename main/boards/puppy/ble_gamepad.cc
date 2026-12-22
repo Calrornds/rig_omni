@@ -13,12 +13,12 @@
 #include "xbox_ble_report.h"
 #include "ble_remote_control.h"
 #include "board_config.h"
+#include "laser_safe.h"
 #include "dog_move.h"
 #include "robot.h"
 #include "robot_action.h"
 #include "system_info.h"
 
-#include <driver/gpio.h>
 #include <esp_bt.h>
 #include <esp_log.h>
 #include <nvs.h>
@@ -148,10 +148,8 @@ void Deadman() {
     DogMoveCancel();
     vx = 0.0f;
     vyaw = 0.0f;
-    if (g_pad_laser) {
-        gpio_set_level(LASER_GPIO, 0);
-        g_pad_laser = false;
-    }
+    LaserSafeForceOff();
+    g_pad_laser = false;
     g_memory = {};
 }
 
@@ -199,10 +197,10 @@ void ApplyReport(const uint8_t* data, size_t len) {
         vyaw = (float)scaled_vyaw;
     }
     if (effect.laser) {
-        gpio_set_level(LASER_GPIO, 1);
+        LaserSafeSetLevel(1);
         g_pad_laser = true;
     } else if (g_pad_laser) {
-        gpio_set_level(LASER_GPIO, 0);
+        LaserSafeForceOff();
         g_pad_laser = false;
     }
 }
