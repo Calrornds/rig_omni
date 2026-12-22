@@ -1,6 +1,7 @@
 #include "rig_module.h"
 
 #include "dog_move.h"
+#include "laser_safe.h"
 #include "rig_host.h"
 #include "rig_py.h"
 #include "rig_safety.h"
@@ -661,20 +662,26 @@ void Dispatch(void* user) {
             !ReadNum(2, "off_ms", true, 200, &off_ms)) {
             return;
         }
-        if (times < 0 || on_ms < 0 || off_ms < 0) {
+        if (times != static_cast<int>(times) || on_ms != static_cast<int>(on_ms) ||
+            off_ms != static_cast<int>(off_ms) ||
+            !LaserSafeBlinkOk(static_cast<int>(times), static_cast<int>(on_ms), static_cast<int>(off_ms))) {
             RigPyRaise("ValueError", "fuera de rango");
             return;
         }
         int n = static_cast<int>(times);
+        int on = static_cast<int>(on_ms);
+        int off = static_cast<int>(off_ms);
         for (int i = 0; i < n; ++i) {
             g_host->SetLaser(1);
-            RigPyWaitMs(static_cast<int64_t>(on_ms));
+            RigPyWaitMs(on);
             if (RigPyInterrupted()) {
+                g_host->SetLaser(0);
                 return;
             }
             g_host->SetLaser(0);
-            RigPyWaitMs(static_cast<int64_t>(off_ms));
+            RigPyWaitMs(off);
             if (RigPyInterrupted()) {
+                g_host->SetLaser(0);
                 return;
             }
         }

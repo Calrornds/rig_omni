@@ -9,6 +9,7 @@
 #ifdef CONFIG_BT_NIMBLE_ENABLED
 
 #include "ble_remote_control.h"
+#include "laser_safe.h"
 #include "rig_blocks_ble.h"
 
 #include <cstring>
@@ -117,6 +118,7 @@ static int ble_remote_gap_event(struct ble_gap_event* event, void* arg) {
 
         case BLE_GAP_EVENT_DISCONNECT:
             ESP_LOGI(TAG, "BLE disconnected, reason=%d", event->disconnect.reason);
+            LaserSafeForceOff();
             rig_blocks_on_disconnect();
             g_conn_handle = BLE_HS_CONN_HANDLE_NONE;
             // 重新广播
@@ -354,6 +356,7 @@ extern "C" void ble_remote_deinit() {
     g_saved_sync = nullptr;
     g_saved_reset = nullptr;
     g_ble_running = false;
+    LaserSafeForceOff();
     ESP_LOGI(TAG, "BLE remote control stopped");
 }
 

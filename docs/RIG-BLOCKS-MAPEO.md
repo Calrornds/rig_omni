@@ -75,7 +75,7 @@ El boton, durante un script, es parada de emergencia y no es API del script. El 
 | robot.laser_on | soportada | gpio del laser a 1 |
 | robot.laser_off | soportada | gpio del laser a 0 |
 | robot.laser_toggle | soportada | invierte el nivel leido del gpio |
-| robot.laser_blink | soportada | on/off con el reloj inyectado; termina en 0 |
+| robot.laser_blink | soportada | times 1..10, on_ms 150..1500, off_ms 150..1500, total <= 15 s; termina en 0 |
 | robot.take_photo | soportada | copia RGB565 en RAM, ranuras 1..3; no sale del robot |
 | robot.show_photo | soportada | SetPreviewRgb565 de esa copia |
 | robot.preview | soportada | Capture pinta la pantalla; duration maximo 30 s |

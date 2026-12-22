@@ -345,6 +345,33 @@ int main() {
     Expect(blink, "blink timing");
 
     fake.ResetTrace();
+    Exec("from rig import Robot\nrobot = Robot()\nrobot.laser_blink(0, 200, 200)\n");
+    Expect(Has("ValueError"), "blink times low");
+    Expect(fake.laser_at.empty(), "blink times low skips");
+
+    fake.ResetTrace();
+    Exec("from rig import Robot\nrobot = Robot()\nrobot.laser_blink(11, 200, 200)\n");
+    Expect(Has("ValueError"), "blink times high");
+
+    fake.ResetTrace();
+    Exec("from rig import Robot\nrobot = Robot()\nrobot.laser_blink(2, 100, 200)\n");
+    Expect(Has("ValueError"), "blink on short");
+
+    fake.ResetTrace();
+    Exec("from rig import Robot\nrobot = Robot()\nrobot.laser_blink(2, 200, 1600)\n");
+    Expect(Has("ValueError"), "blink off long");
+
+    fake.ResetTrace();
+    Exec("from rig import Robot\nrobot = Robot()\nrobot.laser_blink(10, 1500, 1500)\n");
+    Expect(Has("ValueError"), "blink total over 15s");
+    Expect(fake.laser == 0, "blink total stays off");
+
+    fake.ResetTrace();
+    Exec("from rig import Robot\nrobot = Robot()\nrobot.laser_blink(2, 200, 200)\n", false, true);
+    Expect(Has("KeyboardInterrupt"), "blink ctrl-c");
+    Expect(fake.laser == 0, "blink interrupt ends off");
+
+    fake.ResetTrace();
     Exec("from rig import Robot\nrobot = Robot()\nrobot.play_sound('woof')\n");
     Expect(fake.sounds.size() == 1 && fake.sounds[0] == "woof", "woof");
 
