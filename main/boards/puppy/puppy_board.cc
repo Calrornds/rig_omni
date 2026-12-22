@@ -32,6 +32,7 @@
 #include "robot_action.h"
 #include "imu.h"
 #include "dog_move.h"
+#include "groki_wake.h"
 #include "laser_safe.h"
 #include "rig_host.h"
 #include "rig_module.h"
@@ -65,7 +66,11 @@ private:
     TaskHandle_t motor_rx_task_handle_ = nullptr;
     int64_t button_press_start_time_ = 0;  // 按键按下时间戳
     esp_timer_handle_t long_press_timer_ = nullptr;  // 长按检测定时器
+    esp_timer_handle_t wake_timer_ = nullptr;
     bool nvs_reset_emotion_shown_ = false;  // 是否已显示 nvs_reset 表情
+    bool wake_audio_ready_ = false;
+    bool wake_stop_ = false;
+    bool wake_interaction_ = false;
 
     void InitializeUart() {
         uart_config_t uart_cfg = {
@@ -149,6 +154,89 @@ private:
         // 使用 EmoteDisplay 播放 AAF 动画
         display_ = new emote::EmoteDisplay(panel, panel_io, DISPLAY_WIDTH, DISPLAY_HEIGHT);
         ESP_LOGI(TAG, "Using EmoteDisplay for AAF animations");
+        StartWakeSequence();
+    }
+
+    GrokiWakeGates SampleWakeGates() {
+        GrokiWakeGates gates{};
+        int level = 0;
+        bool charging = false;
+        bool discharging = false;
+        gates.battery_known = GetBatteryLevel(level, charging, discharging);
+        gates.battery_percent = level;
+        gates.emergency_stop = wake_stop_;
+        gates.calibration_or_safe = calibrate_mode == 1;
+        gates.interaction = wake_interaction_;
+        bool servos_ready = init_flag != 0 && calibrate_mode == 0;
+        for (int i = 0; i < MOTOR_NUM; ++i) {
+            if (motor[i].Load == 0) {
+                servos_ready = false;
+            }
+        }
+        gates.servos_ready = servos_ready;
+        gates.audio_ready = wake_audio_ready_;
+        return gates;
+    }
+
+    void ApplyWakeFrame(const GrokiWakeFrame& frame) {
+        if (frame.apply_emotion && display_ != nullptr && frame.emotion != nullptr) {
+            display_->SetEmotion(frame.emotion);
+        }
+        if (frame.request_greeting) {
+            Action_ID = Wave_ID;
+            Application::GetInstance().PlaySound(Lang::Sounds::OGG_WOOF());
+            ESP_LOGI(TAG, "Wake greeting: wave + woof");
+        }
+        if (frame.finished && wake_timer_ != nullptr) {
+            esp_timer_stop(wake_timer_);
+        }
+        if (frame.phase == GrokiWakePhase::Cancelled) {
+            ESP_LOGI(TAG, "Wake cancelled, reason=%d", static_cast<int>(frame.cancel_reason));
+        }
+    }
+
+    void TickWake() {
+        if (!GrokiWakeActive()) {
+            return;
+        }
+        ApplyWakeFrame(GrokiWakeTick(esp_timer_get_time() / 1000, SampleWakeGates()));
+    }
+
+    void StartWakeSequence() {
+        if (display_ == nullptr) {
+            return;
+        }
+        GrokiWakeStart(esp_timer_get_time() / 1000);
+        display_->SetEmotion("sleepy");
+        ESP_LOGI(TAG, "Wake sequence: sleepy -> opening -> happy");
+        if (wake_timer_ == nullptr) {
+            esp_timer_create_args_t timer_args = {
+                .callback = [](void* arg) {
+                    auto board = static_cast<PuppyBoard*>(arg);
+                    board->TickWake();
+                },
+                .arg = this,
+                .dispatch_method = ESP_TIMER_TASK,
+                .name = "groki_wake",
+            };
+            esp_timer_create(&timer_args, &wake_timer_);
+        }
+        if (wake_timer_ != nullptr) {
+            esp_timer_start_periodic(wake_timer_, static_cast<uint64_t>(kGrokiWakeTickMs) * 1000ULL);
+        }
+        TickWake();
+    }
+
+    void CancelWake(GrokiWakeCancelReason reason) {
+        if (reason == GrokiWakeCancelReason::Stop) {
+            wake_stop_ = true;
+        } else if (reason == GrokiWakeCancelReason::Interaction) {
+            wake_interaction_ = true;
+        }
+        GrokiWakeCancel(reason);
+        if (wake_timer_ != nullptr) {
+            esp_timer_stop(wake_timer_);
+        }
     }
 
     void InitializeCamera() {
@@ -231,6 +319,9 @@ private:
             if (calibrate_mode == 1) {
                 return;
             }
+            if (GrokiWakeActive()) {
+                CancelWake(GrokiWakeCancelReason::Interaction);
+            }
             button_press_start_time_ = esp_timer_get_time() / 1000;  // 转换为毫秒
             nvs_reset_emotion_shown_ = false;
             ESP_LOGI(TAG, "Button pressed down");
@@ -286,6 +377,7 @@ private:
                 return;
             }
             if (RigSafetyBootClick(rig_script_running()) == RigBootClick::EmergencyStop) {
+                CancelWake(GrokiWakeCancelReason::Stop);
                 RigStopOps ops;
                 ops.now_ms = [](void*) -> int64_t { return esp_timer_get_time() / 1000; };
                 ops.interrupt = [](void*) { RigPyInterrupt(); };
@@ -840,12 +932,17 @@ public:
     }
 
     virtual void OnStartup() override {
-        // 开机站立后执行伸懒腰动作 + silly 表情 + 汪汪叫
-        Action_ID = Stretch_ID;
-        display_->SetEmotion("launch");
-        Application::GetInstance().PlaySound(Lang::Sounds::OGG_WOOF());
-        ESP_LOGI(TAG, "Boot animation: stretch + silly + woof");
+        // Audio is ready here. The wake timer keeps the visual sequence
+        // non-blocking and greets only if servos/safety gates allow it.
+        wake_audio_ready_ = true;
+        TickWake();
+        ESP_LOGI(TAG, "Boot wake: visual sequence + optional safe greeting");
         gamepad_boot();
+    }
+
+    virtual void StartNetwork() override {
+        GrokiWakeYieldDisplay();
+        WifiBoard::StartNetwork();
     }
 
     virtual void OnWifiConnected() override {
@@ -866,6 +963,7 @@ public:
     }
 
     virtual void OnWifiConfigStart() override {
+        CancelWake(GrokiWakeCancelReason::Interaction);
         // BluFi 配网：先恢复站立，然后执行保持坐姿动作
         Clear_State(2);  // 强制重置到站立状态
         Action_ID = Keep_Sit_ID;
@@ -885,7 +983,8 @@ public:
             ESP_LOGI(TAG, "Device already calibrated, skipping calibration");
             return;
         }
-        
+
+        CancelWake(GrokiWakeCancelReason::Calibration);
         ESP_LOGW(TAG, "Device needs calibration, entering calibration mode");
         
         // 显示标定表情
