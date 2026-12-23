@@ -66,8 +66,9 @@ int main() {
            "wake json Yemi");
 
     SpeakerFace grok;
-    Expect(ParseSpeakerMessage("grok", nullptr, &grok) && !grok.active && grok.eyes == EyeStyle::Standard,
-           "grok keeps the standard face");
+    Expect(ParseSpeakerMessage("grok", nullptr, &grok) && grok.active && grok.background == 0x000000 &&
+               grok.foreground == 0xFFFFFF && !grok.gradient && grok.eyes == EyeStyle::GrokLogo,
+           "grok black face with logo eyes");
     SpeakerFace gemini;
     Expect(ParseSpeakerMessage("gemini", nullptr, &gemini) && gemini.active && gemini.gradient &&
                gemini.background == 0x3B1278 && gemini.background_to == 0xD92B8A &&
@@ -114,7 +115,7 @@ int main() {
     const uint16_t black = 0;
     const uint16_t white = 0xFFFF;
     Expect(RecolorPixel(black, 0, 240, grok) == black && RecolorPixel(white, 0, 240, grok) == white,
-           "grok leaves standard pixels");
+           "grok RecolorPixel leaves source pixels");
     const uint16_t claude_bg = RecolorPixel(black, 0, 240, claude);
     const uint16_t nemo_bg = RecolorPixel(black, 0, 240, nemo);
     const uint16_t nemo_fg = RecolorPixel(white, 0, 240, nemo);
@@ -195,12 +196,48 @@ int main() {
     Expect(FaceMoodFromEmotion("neutral") == FaceMood::Open, "neutral emotion maps");
     Expect(FaceMoodFromEmotion("sleepy") == FaceMood::Sleepy, "sleepy emotion maps");
 
+    Expect(GrokShowsLogoEyes("neutral") && GrokShowsLogoEyes("listen") && GrokShowsLogoEyes("thinking") &&
+               GrokShowsLogoEyes("speaking") && GrokShowsLogoEyes(nullptr) && GrokShowsLogoEyes(""),
+           "grok logo eyes in neutral and active states");
+    Expect(!GrokShowsLogoEyes("happy") && !GrokShowsLogoEyes("laughing") && !GrokShowsLogoEyes("winking") &&
+               !GrokShowsLogoEyes("surprised") && !GrokShowsLogoEyes("sleepy") && !GrokShowsLogoEyes("sad"),
+           "grok keeps standard eyes for other emotions");
+
+    const int left_origin_x = kGrokEyeGlyphLeftX - kGrokEyeGlyphSize / 2;
+    const int right_origin_x = kGrokEyeGlyphRightX - kGrokEyeGlyphSize / 2;
+    const int glyph_origin_y = kGrokEyeGlyphY - kGrokEyeGlyphSize / 2;
+    const int opaque_x = 82;
+    const int opaque_y = 9;
+    const int hole_x = 41;
+    const int hole_y = 21;
+    const uint16_t grok_left = RecolorFacePixel(white, left_origin_x + opaque_x, glyph_origin_y + opaque_y, 240, grok,
+                                                PixelRect{}, PixelRect{});
+    const uint16_t grok_right = RecolorFacePixel(white, right_origin_x + opaque_x, glyph_origin_y + opaque_y, 240, grok,
+                                                 PixelRect{}, PixelRect{});
+    const uint16_t grok_hole = RecolorFacePixel(white, left_origin_x + hole_x, glyph_origin_y + hole_y, 240, grok,
+                                                PixelRect{}, PixelRect{});
+    const uint16_t grok_ground = RecolorFacePixel(white, 8, 180, 240, grok, PixelRect{}, PixelRect{});
+    Expect(kGrokEyeGlyphAlpha[opaque_y * kGrokEyeGlyphSize + opaque_x] == 255, "glyph opaque sample");
+    Expect(kGrokEyeGlyphAlpha[hole_y * kGrokEyeGlyphSize + hole_x] == 0, "glyph transparent sample");
+    Expect(SameRgb(grok_left, 0xFFFFFF) && SameRgb(grok_right, 0xFFFFFF), "grok logo eyes are white");
+    Expect(SameRgb(grok_hole, 0x000000) && SameRgb(grok_ground, 0x000000), "grok logo face stays black");
+    Expect(grok.background != 0x0077FF && grok.background != 0xFF6A00, "grok face is not blue or orange");
+    const uint16_t grok_happy_eye = RecolorFacePixel(white, left_origin_x + opaque_x, glyph_origin_y + opaque_y, 240,
+                                                     grok, PixelRect{}, PixelRect{}, FaceMood::Happy, true, true, false);
+    Expect(grok_happy_eye == white, "grok happy leaves standard eye pixel");
+    Expect(RecolorFacePixel(photo_dark, left_origin_x + opaque_x, glyph_origin_y + opaque_y, 240, grok, full,
+                            PixelRect{}) == photo_dark,
+           "grok preview keeps photo pixel");
+    Expect(RecolorFacePixel(cam_green, badge.x + 4, badge.y + 4, 240, grok, PixelRect{}, badge) == cam_green,
+           "grok leaves CAM green");
+
     SpeakerFace held = nemo;
     SpeakerFace closed = FaceWhileSession(false, held);
     Expect(!closed.active, "closed session drops the speaker palette");
     Expect(RecolorPixel(photo_dark, 20, 240, closed) == photo_dark, "closed session keeps the original pixel");
     Expect(FaceWhileSession(true, held).active, "open session keeps the speaker palette");
-    Expect(!FaceWhileSession(true, grok).active, "open grok session keeps the standard face");
+    Expect(FaceWhileSession(true, grok).active && FaceWhileSession(true, grok).eyes == EyeStyle::GrokLogo,
+           "open grok session keeps the logo face");
 
     if (g_failures != 0) {
         std::printf("failures %d\n", g_failures);

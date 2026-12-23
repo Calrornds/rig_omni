@@ -115,7 +115,7 @@ int main() {
     Expect(face.background == 0x000000, "grok background stays black");
     Expect(face.foreground == 0xFFFFFF, "grok foreground stays white");
     Expect(!face.gradient, "grok is not a gradient");
-    Expect(!face.active, "grok keeps the standard face");
+    Expect(face.active && face.eyes == EyeStyle::GrokLogo, "grok uses logo eyes on the black face");
 
     SpeakerFace held;
     Expect(ParseEyeColor("#00FF88", &held), "green held before an unknown speaker");

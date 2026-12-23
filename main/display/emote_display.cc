@@ -75,6 +75,7 @@ static int s_panel_height = 0;
 static SpeakerFace s_speaker_faces[2] = {};
 static std::atomic<int> s_speaker_face_published{0};
 static std::atomic<int> s_face_mood{static_cast<int>(FaceMood::Open)};
+static std::atomic<int> s_grok_logo{1};
 static std::atomic<int> s_left_eye_open{1};
 static std::atomic<int> s_right_eye_open{1};
 static int s_left_eye_bright = 8;
@@ -130,6 +131,14 @@ static void PublishFaceMood(FaceMood mood) {
     s_face_mood.store(static_cast<int>(mood), std::memory_order_release);
 }
 
+static bool LoadGrokLogo() {
+    return s_grok_logo.load(std::memory_order_acquire) != 0;
+}
+
+static void PublishGrokLogo(bool show) {
+    s_grok_logo.store(show ? 1 : 0, std::memory_order_release);
+}
+
 static void SampleEyeOpenness(uint16_t src, int x, int y) {
     if (AbsInt(y - kFaceEyeY) > 2) {
         return;
@@ -166,6 +175,7 @@ static void RecolorFlush(uint16_t* pixels, int width, int rows, int x_start, int
     const PixelRect camera = UnpackRect(s_keep_camera.load(std::memory_order_acquire));
     const bool left_open = s_left_eye_open.load(std::memory_order_acquire) != 0;
     const bool right_open = s_right_eye_open.load(std::memory_order_acquire) != 0;
+    const bool grok_logo = LoadGrokLogo();
     for (int row = 0; row < rows; ++row) {
         uint16_t* line = pixels + static_cast<size_t>(row) * static_cast<size_t>(width);
         const int y = y_start + row;
@@ -173,7 +183,7 @@ static void RecolorFlush(uint16_t* pixels, int width, int rows, int x_start, int
             const uint16_t src = line[col];
             SampleEyeOpenness(src, x_start + col, y);
             line[col] = RecolorFacePixel(src, x_start + col, y, s_panel_height, face, preview, camera, mood,
-                                         left_open, right_open);
+                                         left_open, right_open, grok_logo);
         }
     }
 }
@@ -325,6 +335,7 @@ void EmoteDisplay::SetEmotion(const char* const emotion)
 {
     ESP_LOGI(TAG, "SetEmotion: %s", emotion);
     PublishFaceMood(FaceMoodFromEmotion(emotion));
+    PublishGrokLogo(GrokShowsLogoEyes(emotion));
     if (emote_handle_ && emotion && strlen(emotion) > 0) {
         emote_set_anim_emoji(emote_handle_, emotion);
     }
