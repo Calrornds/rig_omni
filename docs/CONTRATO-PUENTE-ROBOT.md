@@ -42,7 +42,7 @@ Ningún otro campo forma parte del contrato. El puente no manda los hex de las p
 - `grok`: única cara negra `#000000`. En `neutral` dibuja dos glyphs blancos del logo de Grok. En `happy` dibuja el glyph feliz v7, blanco `#FFFFFF` sobre negro, con la misma escala y los mismos centros `(76, 120)` y `(164, 120)`. El resto de emociones son las del Puppy original sobre fondo negro.
 - `gemini`: degradado vertical `#3B1278` → `#D92B8A`. Lleva todas las emociones con ojos anime, y conserva los accesorios de cada emoción.
 - `nemo`: fondo turquesa `#12BFA8` y ojos blancos `#FFFFFF`. Lleva todas las emociones del Puppy.
-- `claude`: fondo terracota `#D97757` y ojos blancos en asterisco. Solo `listen`, `thinking` y `neutral`.
+- `claude`: fondo terracota `#D97757` y ojos blancos. Lleva las 21 emociones del Puppy: asterisco en las 13 de ojo abierto y arcos, lentes y accesorios de Original en `happy`, `laughing`, `confident`, `delicious`, `kiss`, `relaxed`, `sleepy` y `cool`.
 - `chief`: fondo azul `#2B72F6` y ojos blancos `#FFFFFF`. Solo `listen`, `thinking` y `neutral`.
 - `linxis-jr` y `junior`: fondo naranja `#F59B1A` y ojos blancos `#FFFFFF`. Solo `listen`, `thinking` y `neutral`.
 - `bot`: fondo sólido del `accent` y ojos blancos `#FFFFFF`. Solo `listen`, `thinking` y `neutral`.

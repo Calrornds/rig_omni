@@ -93,7 +93,6 @@ inline bool ParseSpeakerMessage(const char* speaker, const char* accent, Speaker
     } else if (std::strcmp(speaker, "claude") == 0) {
         face.background = 0xD97757;
         face.eyes = EyeStyle::Starburst;
-        face.emotions = EmotionScope::Query;
     } else if (std::strcmp(speaker, "nemo") == 0) {
         face.background = 0x12BFA8;
     } else if (std::strcmp(speaker, "chief") == 0) {
@@ -1184,7 +1183,9 @@ inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, b
                          bool right_open, uint32_t* rgb, GemiEyePose gemi_pose = GemiEyePose{},
                          FaceEyeGeom geom = FaceEyeGeom{}, bool face_wink = false) {
     const bool anime = face.eyes == EyeStyle::Anime;
-    const int centers[2] = {anime ? kGemiEyeLeftX : kFaceEyeLeftX, anime ? kGemiEyeRightX : kFaceEyeRightX};
+    const bool starburst = face.eyes == EyeStyle::Starburst;
+    const int centers[2] = {anime ? kGemiEyeLeftX : (starburst ? 80 : kFaceEyeLeftX),
+                            anime ? kGemiEyeRightX : (starburst ? 160 : kFaceEyeRightX)};
     const int rises[2] = {gemi_pose.left_rise, gemi_pose.right_rise};
     const int scales[2] = {gemi_pose.left_scale, gemi_pose.right_scale};
     const bool open[2] = {left_open, right_open};
@@ -1260,12 +1261,6 @@ inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, b
             if (StarburstOpenEyeRgb(x, y, cx, cy, false, rgb, scale)) {
                 return true;
             }
-        }
-    }
-    if (mood == FaceMood::Happy && face.eyes == EyeStyle::Starburst) {
-        if (SparkleAt(x, y, 38, 80) || SparkleAt(x, y, 202, 80)) {
-            *rgb = 0xFFFFFF;
-            return true;
         }
     }
     return false;
@@ -1953,6 +1948,19 @@ inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const S
         }
         return Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
     }
+    if (face.eyes == EyeStyle::Starburst &&
+        (mood == FaceMood::Happy || mood == FaceMood::Kiss || mood == FaceMood::Sleepy)) {
+        if (GemiGlassPixel(src) || CoolLensStripe(src)) {
+            return src;
+        }
+        if (FacePixelDrawn(src) && !FacePixelEyeTone(src)) {
+            return src;
+        }
+        if (FacePixelDrawn(src) && FacePixelEyeTone(src) && PanelPixelLuma(src) >= 280) {
+            return Rgb888ToPanel565(0xFFFFFF);
+        }
+        return Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+    }
     if (gemi_keep != nullptr && (face.eyes == EyeStyle::Anime || face.eyes == EyeStyle::Starburst) &&
         gemi_keep[y * 240 + x] != 0) {
         return RecolorAccessoryPixel(src, face);
@@ -2251,10 +2259,594 @@ inline void RaiseConfusedLeftMarks(const uint16_t* src, uint16_t* dst, int width
                                   const char* emotion, const uint8_t* keep, const FaceEyeGeom& geom);
 inline void CleanTintedFaceResiduals(uint16_t* dst, int width, int height, const SpeakerFace& face, bool keep_tears);
 
+inline bool ClaudeKeepsOriginalEyes(const char* emotion) {
+    if (emotion == nullptr) {
+        return false;
+    }
+    return std::strcmp(emotion, "happy") == 0 || std::strcmp(emotion, "laughing") == 0 ||
+           std::strcmp(emotion, "confident") == 0 || std::strcmp(emotion, "delicious") == 0 ||
+           std::strcmp(emotion, "kiss") == 0 || std::strcmp(emotion, "relaxed") == 0 ||
+           std::strcmp(emotion, "sleepy") == 0 || std::strcmp(emotion, "cool") == 0;
+}
+
+struct ClaudeEyePose {
+    int left_cx10 = 800;
+    int left_cy10 = 1200;
+    int left_scale = 1000;
+    int right_cx10 = 1600;
+    int right_cy10 = 1200;
+    int right_scale = 1000;
+    int left_m = 0;
+    int left_c = 0;
+    int right_m = 0;
+    int right_c = 0;
+    int left_cut_y10 = 0;
+    int right_cut_y10 = 0;
+};
+
+inline ClaudeEyePose ClaudeEyePoseFor(const char* emotion) {
+    ClaudeEyePose pose;
+    if (emotion == nullptr) {
+        return pose;
+    }
+    if (std::strcmp(emotion, "sad") == 0) {
+        pose.left_cy10 = 1270;
+        pose.left_scale = 886;
+        pose.left_m = -2435;
+        pose.left_c = 125800;
+        pose.right_cy10 = 1265;
+        pose.right_scale = 892;
+        pose.right_m = 2871;
+        pose.right_c = 60290;
+    } else if (std::strcmp(emotion, "angry") == 0) {
+        pose.left_cy10 = 1290;
+        pose.left_scale = 927;
+        pose.left_m = 2434;
+        pose.left_c = 87560;
+        pose.right_cx10 = 1620;
+        pose.right_cy10 = 1285;
+        pose.right_scale = 933;
+        pose.right_m = -2460;
+        pose.right_c = 146040;
+    } else if (std::strcmp(emotion, "surprised") == 0) {
+        pose.left_cx10 = 795;
+        pose.left_cy10 = 1185;
+        pose.left_scale = 1013;
+        pose.right_cy10 = 1195;
+        pose.right_scale = 1006;
+    } else if (std::strcmp(emotion, "thinking") == 0) {
+        pose.left_cy10 = 1010;
+        pose.right_cy10 = 1010;
+    } else if (std::strcmp(emotion, "loving") == 0) {
+        pose.left_cx10 = 805;
+        pose.left_cy10 = 1190;
+        pose.left_scale = 1033;
+        pose.right_cx10 = 1610;
+        pose.right_cy10 = 1185;
+        pose.right_scale = 1033;
+    } else if (std::strcmp(emotion, "crying") == 0) {
+        pose.left_cy10 = 1225;
+        pose.left_scale = 829;
+        pose.left_m = -2571;
+        pose.left_c = 128030;
+        pose.right_cy10 = 1210;
+        pose.right_scale = 848;
+        pose.right_m = 3009;
+        pose.right_c = 56510;
+    } else if (std::strcmp(emotion, "listen") == 0) {
+        pose.left_cx10 = 690;
+        pose.left_cy10 = 1275;
+        pose.left_scale = 1033;
+        pose.right_cx10 = 1505;
+        pose.right_scale = 1165;
+    } else if (std::strcmp(emotion, "confused") == 0) {
+        pose.left_cx10 = 935;
+        pose.left_cy10 = 1065;
+        pose.left_scale = 1265;
+        pose.right_cy10 = 1170;
+    } else if (std::strcmp(emotion, "embarrassed") == 0) {
+        pose.left_cy10 = 1325;
+        pose.left_scale = 867;
+        pose.left_cut_y10 = 1097;
+        pose.right_cy10 = 1360;
+        pose.right_scale = 823;
+        pose.right_cut_y10 = 1121;
+    } else if (std::strcmp(emotion, "shocked") == 0) {
+        pose.left_cx10 = 765;
+        pose.left_cy10 = 1075;
+        pose.left_scale = 1093;
+        pose.right_cx10 = 1655;
+        pose.right_cy10 = 1070;
+        pose.right_scale = 1099;
+    } else if (std::strcmp(emotion, "silly") == 0) {
+        pose.left_cx10 = 785;
+        pose.left_cy10 = 1215;
+        pose.left_scale = 948;
+        pose.right_cx10 = 1620;
+        pose.right_cy10 = 1175;
+        pose.right_scale = 1059;
+    }
+    return pose;
+}
+
+inline bool ClaudeLidKeeps(int x, int y, int m, int c, int cut_y10) {
+    if (cut_y10 > 0) {
+        return y * 10 >= cut_y10;
+    }
+    if (m == 0 && c == 0) {
+        return true;
+    }
+    return y * 1000 >= (m * x) / 10 + c;
+}
+
+inline bool NearSegment10(int px, int py, int x0, int y0, int x1, int y1, int radius) {
+    return NearSegment(px, py, x0, y0, x1, y1, radius);
+}
+
+inline bool ClaudeStarburstAt(int x, int y, int cx10, int cy10, int scale1000, uint32_t* rgb) {
+    static constexpr int kCos[11] = {256, 215, 105, -39, -170, -247, -247, -170, -39, 105, 215};
+    static constexpr int kSin[11] = {0, 139, 233, 253, 191, 68, -68, -191, -253, -233, -139};
+    if (scale1000 <= 0) {
+        scale1000 = 1000;
+    }
+    const int px = x * 10 + 5;
+    const int py = y * 10 + 5;
+    const int reach10 = 34 * 10 * scale1000 / 1000;
+    const int core10 = 10 * 10 * scale1000 / 1000;
+    const int dx = px - cx10;
+    const int dy = py - cy10;
+    if (dx * dx + dy * dy <= core10 * core10) {
+        *rgb = 0xFFFFFF;
+        return true;
+    }
+    int thick10 = 4 * 10 * scale1000 / 1000;
+    if (thick10 < 30) {
+        thick10 = 30;
+    }
+    const int cap10 = thick10;
+    for (int i = 0; i < 11; ++i) {
+        const int x1 = cx10 + kCos[i] * reach10 / 256;
+        const int y1 = cy10 + kSin[i] * reach10 / 256;
+        if (NearSegment10(px, py, cx10, cy10, x1, y1, thick10)) {
+            *rgb = 0xFFFFFF;
+            return true;
+        }
+        const int ddx = px - x1;
+        const int ddy = py - y1;
+        if (ddx * ddx + ddy * ddy <= cap10 * cap10) {
+            *rgb = 0xFFFFFF;
+            return true;
+        }
+    }
+    return false;
+}
+
+inline bool ClaudeHeartPixel(uint16_t pixel) {
+    int r = 0;
+    int g = 0;
+    int b = 0;
+    PanelPixelRgb(pixel, &r, &g, &b);
+    return r >= 180 && g <= 100 && b <= 120 && r > g + 40;
+}
+
+inline bool ClaudeKissHeartPixel(uint16_t pixel) {
+    int r = 0;
+    int g = 0;
+    int b = 0;
+    PanelPixelRgb(pixel, &r, &g, &b);
+    return r >= 60 && g < 90 && b < 100 && r > g + 20 && r > b + 15;
+}
+
+inline bool ClaudeTearPixel(uint16_t pixel) {
+    int r = 0;
+    int g = 0;
+    int b = 0;
+    PanelPixelRgb(pixel, &r, &g, &b);
+    return b >= 100 && b > r + 20 && b > g;
+}
+
+inline bool ClaudeDarkMouthPixel(uint16_t pixel) {
+    int r = 0;
+    int g = 0;
+    int b = 0;
+    PanelPixelRgb(pixel, &r, &g, &b);
+    return r >= 40 && r > g + 16 && r > b + 8 && g < 90 && b < 90;
+}
+
+inline uint16_t ClaudeOriginalPixel(uint16_t src, int y, int height, const SpeakerFace& face) {
+    if (GemiGlassPixel(src) || CoolLensStripe(src)) {
+        return src;
+    }
+    if (FacePixelDrawn(src) && !FacePixelEyeTone(src)) {
+        return src;
+    }
+    if (FacePixelDrawn(src) && FacePixelEyeTone(src) && PanelPixelLuma(src) >= 280) {
+        return Rgb888ToPanel565(0xFFFFFF);
+    }
+    return Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+}
+
+inline void RecolorClaudeFrame(const uint16_t* src, uint16_t* dst, int width, int height, const SpeakerFace& face,
+                               bool left_open, bool right_open, const char* emotion, uint8_t* keep, int* stack,
+                               int stack_cap) {
+    if (src == nullptr || dst == nullptr || width <= 0 || height <= 0) {
+        return;
+    }
+    if (keep != nullptr && stack != nullptr && stack_cap > 0) {
+        MarkGemiWhiteAccessories(src, width, height, keep, stack, stack_cap);
+    }
+    if (ClaudeKeepsOriginalEyes(emotion)) {
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                dst[y * width + x] = ClaudeOriginalPixel(src[y * width + x], y, height, face);
+            }
+        }
+        if (emotion != nullptr && std::strcmp(emotion, "kiss") == 0) {
+            for (int y = 0; y < height; ++y) {
+                for (int x = 0; x < width; ++x) {
+                    const int i = y * width + x;
+                    if (ClaudeKissHeartPixel(src[i])) {
+                        dst[i] = src[i];
+                    }
+                }
+            }
+        }
+        if (emotion != nullptr && std::strcmp(emotion, "sleepy") == 0) {
+            for (int y = 0; y < 92 && y < height; ++y) {
+                for (int x = 0; x < width; ++x) {
+                    if (x > 36 && x < 200) {
+                        continue;
+                    }
+                    if (PanelPixelLuma(src[y * width + x]) >= 80) {
+                        dst[y * width + x] = Rgb888ToPanel565(0xFFFFFF);
+                    }
+                }
+            }
+        }
+        CleanTintedFaceResiduals(dst, width, height, face, false);
+        return;
+    }
+
+    const ClaudeEyePose pose = ClaudeEyePoseFor(emotion);
+    const bool wink = FaceIsWinking(emotion);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const int i = y * width + x;
+            const uint16_t pixel = src[i];
+            if (emotion != nullptr && std::strcmp(emotion, "crying") == 0 && ClaudeTearPixel(pixel)) {
+                dst[i] = Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+                continue;
+            }
+            if (keep != nullptr && keep[i] != 0) {
+                dst[i] = RecolorAccessoryPixel(pixel, face);
+                continue;
+            }
+            if (FacePixelDrawn(pixel) && !FacePixelEyeTone(pixel)) {
+                dst[i] = pixel;
+                continue;
+            }
+            dst[i] = Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+        }
+    }
+
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            uint32_t eye = 0;
+            bool hit = false;
+            if (x < 120) {
+                if ((left_open || wink) &&
+                    ClaudeStarburstAt(x, y, pose.left_cx10, pose.left_cy10, pose.left_scale, &eye) &&
+                    ClaudeLidKeeps(x, y, pose.left_m, pose.left_c, pose.left_cut_y10)) {
+                    hit = true;
+                }
+            } else if (!wink && right_open &&
+                       ClaudeStarburstAt(x, y, pose.right_cx10, pose.right_cy10, pose.right_scale, &eye) &&
+                       ClaudeLidKeeps(x, y, pose.right_m, pose.right_c, pose.right_cut_y10)) {
+                hit = true;
+            }
+            if (hit) {
+                dst[y * width + x] = Rgb888ToPanel565(eye);
+            }
+        }
+    }
+
+    if (emotion != nullptr && (std::strcmp(emotion, "surprised") == 0 || std::strcmp(emotion, "loving") == 0)) {
+        const bool stars = std::strcmp(emotion, "surprised") == 0;
+        for (int side = 0; side < 2; ++side) {
+            int count = 0;
+            int sum_x = 0;
+            int sum_y = 0;
+            for (int y = 0; y < height; ++y) {
+                for (int x = side == 0 ? 0 : 120; x < (side == 0 ? 120 : width); ++x) {
+                    const uint16_t pixel = src[y * width + x];
+                    if (stars ? OrangeStarPixel(pixel) : ClaudeHeartPixel(pixel)) {
+                        count += 1;
+                        sum_x += x;
+                        sum_y += y;
+                    }
+                }
+            }
+            if (count < 8) {
+                continue;
+            }
+            const int src_cx = sum_x / count;
+            const int src_cy = sum_y / count;
+            const int dst_cx = (side == 0 ? pose.left_cx10 : pose.right_cx10) / 10;
+            const int dst_cy = (side == 0 ? pose.left_cy10 : pose.right_cy10) / 10;
+            for (int y = 0; y < height; ++y) {
+                for (int x = side == 0 ? 0 : 120; x < (side == 0 ? 120 : width); ++x) {
+                    const uint16_t pixel = src[y * width + x];
+                    if (!(stars ? OrangeStarPixel(pixel) : ClaudeHeartPixel(pixel))) {
+                        continue;
+                    }
+                    const int nx = x - src_cx + dst_cx;
+                    const int ny = y - src_cy + dst_cy;
+                    if (nx < 0 || ny < 0 || nx >= width || ny >= height) {
+                        continue;
+                    }
+                    dst[ny * width + nx] = pixel;
+                }
+            }
+        }
+    }
+
+    if (emotion != nullptr && std::strcmp(emotion, "confused") == 0) {
+        int mark_bottom = -1;
+        int mark_top = height;
+        for (int y = 0; y < 96 && y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const bool mark = (keep != nullptr && keep[y * width + x] != 0) ||
+                                  (y <= 69 && FacePixelDrawn(src[y * width + x]) && FacePixelEyeTone(src[y * width + x]) &&
+                                   PanelPixelLuma(src[y * width + x]) >= 280);
+                if (!mark) {
+                    continue;
+                }
+                if (y > mark_bottom) {
+                    mark_bottom = y;
+                }
+                if (y < mark_top) {
+                    mark_top = y;
+                }
+            }
+        }
+        int star_top = height;
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                uint32_t eye = 0;
+                if (ClaudeStarburstAt(x, y, pose.left_cx10, pose.left_cy10, pose.left_scale, &eye) ||
+                    ClaudeStarburstAt(x, y, pose.right_cx10, pose.right_cy10, pose.right_scale, &eye)) {
+                    if (y < star_top) {
+                        star_top = y;
+                    }
+                }
+            }
+        }
+        int shift = 0;
+        if (mark_bottom >= 0 && mark_bottom + 8 >= star_top) {
+            shift = mark_bottom + 8 - star_top;
+        }
+        if (mark_top - shift < 2) {
+            shift = mark_top - 2;
+        }
+        if (shift < 0) {
+            shift = 0;
+        }
+        for (int y = 0; y < 96 && y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const int i = y * width + x;
+                const bool mark = (keep != nullptr && keep[i] != 0) ||
+                                  (y <= 69 && FacePixelDrawn(src[i]) && FacePixelEyeTone(src[i]) &&
+                                   PanelPixelLuma(src[i]) >= 280);
+                if (!mark) {
+                    continue;
+                }
+                dst[i] = Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+            }
+        }
+        for (int y = 0; y < 96 && y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const int i = y * width + x;
+                const bool mark = (keep != nullptr && keep[i] != 0) ||
+                                  (y <= 69 && FacePixelDrawn(src[i]) && FacePixelEyeTone(src[i]) &&
+                                   PanelPixelLuma(src[i]) >= 280);
+                if (!mark) {
+                    continue;
+                }
+                const int ny = y - shift;
+                if (ny < 0) {
+                    continue;
+                }
+                dst[ny * width + x] = Rgb888ToPanel565(0xFFFFFF);
+            }
+        }
+    }
+
+    if (emotion != nullptr && std::strcmp(emotion, "listen") == 0 && keep != nullptr && stack != nullptr &&
+        stack_cap > 0) {
+        for (int i = 0; i < width * height; ++i) {
+            keep[i] = 0;
+        }
+        int stack_n = 0;
+        for (int y = 0; y < 100 && y < height; ++y) {
+            for (int x = 205; x < width; ++x) {
+                if (PanelPixelLuma(src[y * width + x]) < 180 || keep[y * width + x] != 0) {
+                    continue;
+                }
+                keep[y * width + x] = 1;
+                if (stack_n < stack_cap) {
+                    stack[stack_n++] = y * width + x;
+                }
+            }
+        }
+        while (stack_n > 0) {
+            const int i = stack[--stack_n];
+            const int x = i % width;
+            const int y = i / width;
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int nx = x + dx;
+                    const int ny = y + dy;
+                    if (nx < 190 || ny < 0 || nx >= width || ny >= height) {
+                        continue;
+                    }
+                    const int ni = ny * width + nx;
+                    if (keep[ni] != 0 || PanelPixelLuma(src[ni]) < 180) {
+                        continue;
+                    }
+                    keep[ni] = 1;
+                    if (stack_n < stack_cap) {
+                        stack[stack_n++] = ni;
+                    }
+                }
+            }
+        }
+        for (int y = 0; y < height; ++y) {
+            for (int x = 186; x < width; ++x) {
+                bool near_ear = keep[y * width + x] != 0;
+                for (int dy = -2; dy <= 2 && !near_ear; ++dy) {
+                    for (int dx = -2; dx <= 2 && !near_ear; ++dx) {
+                        const int nx = x + dx;
+                        const int ny = y + dy;
+                        if (nx < 0 || ny < 0 || nx >= width || ny >= height) {
+                            continue;
+                        }
+                        if (keep[ny * width + nx] != 0) {
+                            near_ear = true;
+                        }
+                    }
+                }
+                if (near_ear) {
+                    dst[y * width + x] = Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+                }
+            }
+        }
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                if (keep[y * width + x] != 0) {
+                    dst[y * width + x] = Rgb888ToPanel565(0xFFFFFF);
+                }
+            }
+        }
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const int i = y * width + x;
+                if (keep[i] != 0) {
+                    continue;
+                }
+                uint32_t eye = 0;
+                const bool star =
+                    ((left_open || wink) &&
+                     ClaudeStarburstAt(x, y, pose.left_cx10, pose.left_cy10, pose.left_scale, &eye)) ||
+                    (right_open && ClaudeStarburstAt(x, y, pose.right_cx10, pose.right_cy10, pose.right_scale, &eye));
+                if (star) {
+                    continue;
+                }
+                const uint16_t pixel = src[i];
+                if (FacePixelDrawn(pixel) && FacePixelEyeTone(pixel) && PanelPixelLuma(pixel) >= 280) {
+                    dst[i] = Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+                }
+            }
+        }
+    }
+
+    if (emotion != nullptr && std::strcmp(emotion, "angry") == 0) {
+        for (int y = 140; y < 170 && y < height; ++y) {
+            for (int x = 78; x < 162 && x < width; ++x) {
+                if (ClaudeDarkMouthPixel(src[y * width + x])) {
+                    dst[y * width + x] = src[y * width + x];
+                }
+            }
+        }
+    }
+
+    if (emotion != nullptr && std::strcmp(emotion, "crying") == 0) {
+        const int pool_top[2] = {151, 150};
+        for (int side = 0; side < 2; ++side) {
+            int min_y = height;
+            for (int y = 0; y <= 155 && y < height; ++y) {
+                int count = 0;
+                for (int x = side == 0 ? 0 : 120; x < (side == 0 ? 120 : width); ++x) {
+                    if (ClaudeTearPixel(src[y * width + x])) {
+                        count += 1;
+                    }
+                }
+                if (count >= 12) {
+                    min_y = y;
+                    break;
+                }
+            }
+            int star_bottom = 0;
+            for (int y = 0; y < height; ++y) {
+                for (int x = side == 0 ? 0 : 120; x < (side == 0 ? 120 : width); ++x) {
+                    uint32_t eye = 0;
+                    const int cx10 = side == 0 ? pose.left_cx10 : pose.right_cx10;
+                    const int cy10 = side == 0 ? pose.left_cy10 : pose.right_cy10;
+                    const int scale = side == 0 ? pose.left_scale : pose.right_scale;
+                    if (ClaudeStarburstAt(x, y, cx10, cy10, scale, &eye) &&
+                        ClaudeLidKeeps(x, y, side == 0 ? pose.left_m : pose.right_m,
+                                       side == 0 ? pose.left_c : pose.right_c,
+                                       side == 0 ? pose.left_cut_y10 : pose.right_cut_y10) &&
+                        y > star_bottom) {
+                        star_bottom = y;
+                    }
+                }
+            }
+            int seat = pool_top[side];
+            if (star_bottom + 1 > seat) {
+                seat = star_bottom + 1;
+            }
+            const int shift = min_y < height ? seat - min_y : 0;
+            for (int y = 0; y < height; ++y) {
+                for (int x = side == 0 ? 0 : 120; x < (side == 0 ? 120 : width); ++x) {
+                    if (!ClaudeTearPixel(src[y * width + x])) {
+                        continue;
+                    }
+                    int ny = y;
+                    if (y <= 155) {
+                        ny = y + shift;
+                    }
+                    if (ny < seat || ny >= height) {
+                        continue;
+                    }
+                    uint32_t eye = 0;
+                    const int cx10 = side == 0 ? pose.left_cx10 : pose.right_cx10;
+                    const int cy10 = side == 0 ? pose.left_cy10 : pose.right_cy10;
+                    const int scale = side == 0 ? pose.left_scale : pose.right_scale;
+                    if (y <= 155 && ClaudeStarburstAt(x, ny, cx10, cy10, scale, &eye) &&
+                        ClaudeLidKeeps(x, ny, side == 0 ? pose.left_m : pose.right_m,
+                                       side == 0 ? pose.left_c : pose.right_c,
+                                       side == 0 ? pose.left_cut_y10 : pose.right_cut_y10)) {
+                        continue;
+                    }
+                    dst[ny * width + x] = src[y * width + x];
+                }
+            }
+        }
+    }
+
+    if (wink) {
+        const uint16_t white = Rgb888ToPanel565(0xFFFFFF);
+        for (int y = 112; y <= 126 && y < height; ++y) {
+            for (int x = 128; x < 210 && x < width; ++x) {
+                if (NearSegment(x, y, 134, 119, 203, 119, 3) || InCircle(x, y, 134, 119, 3) ||
+                    InCircle(x, y, 203, 119, 3)) {
+                    dst[y * width + x] = white;
+                }
+            }
+        }
+    }
+
+    CleanTintedFaceResiduals(dst, width, height, face, emotion != nullptr && std::strcmp(emotion, "crying") == 0);
+}
+
 inline void RecolorGemiFrame(const uint16_t* src, uint16_t* dst, int width, int height, const SpeakerFace& face,
                             FaceMood mood, bool left_open, bool right_open, uint8_t* keep, int* stack, int stack_cap,
                             const char* emotion = nullptr) {
     if (src == nullptr || dst == nullptr || width <= 0 || height <= 0) {
+        return;
+    }
+    if (face.eyes == EyeStyle::Starburst) {
+        RecolorClaudeFrame(src, dst, width, height, face, left_open, right_open, emotion, keep, stack, stack_cap);
         return;
     }
     MarkGemiWhiteAccessories(src, width, height, keep, stack, stack_cap);
