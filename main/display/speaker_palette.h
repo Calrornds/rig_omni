@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "grok_eye_glyph.h"
+#include "grok_eye_happy_glyph.h"
 
 enum class EyeStyle : uint8_t {
     Standard = 0,
@@ -131,6 +132,10 @@ inline bool GrokShowsLogoEyes(const char* emotion) {
         return true;
     }
     return std::strcmp(emotion, "neutral") == 0;
+}
+
+inline bool GrokShowsHappyEyes(const char* emotion) {
+    return emotion != nullptr && std::strcmp(emotion, "happy") == 0;
 }
 
 inline FaceMood FaceMoodFromEmotion(const char* emotion) {
@@ -453,32 +458,41 @@ inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, b
     return false;
 }
 
-inline uint8_t GrokGlyphAlphaAt(int x, int y, int cx, int cy) {
+inline uint8_t GrokGlyphAlphaAt(int x, int y, int cx, int cy, const uint8_t* alpha) {
     const int gx = x - (cx - kGrokEyeGlyphSize / 2);
     const int gy = y - (cy - kGrokEyeGlyphSize / 2);
     if (gx < 0 || gy < 0 || gx >= kGrokEyeGlyphSize || gy >= kGrokEyeGlyphSize) {
         return 0;
     }
-    return kGrokEyeGlyphAlpha[gy * kGrokEyeGlyphSize + gx];
+    return alpha[gy * kGrokEyeGlyphSize + gx];
+}
+
+inline uint16_t PaintGrokGlyphPixel(int x, int y, const uint8_t* alpha) {
+    uint8_t level = GrokGlyphAlphaAt(x, y, kGrokEyeGlyphLeftX, kGrokEyeGlyphY, alpha);
+    const uint8_t right = GrokGlyphAlphaAt(x, y, kGrokEyeGlyphRightX, kGrokEyeGlyphY, alpha);
+    if (right > level) {
+        level = right;
+    }
+    if (level == 0) {
+        return Rgb888ToPanel565(0x000000);
+    }
+    const uint32_t gray = level;
+    return Rgb888ToPanel565((gray << 16) | (gray << 8) | gray);
 }
 
 inline uint16_t PaintGrokLogoPixel(int x, int y) {
-    uint8_t alpha = GrokGlyphAlphaAt(x, y, kGrokEyeGlyphLeftX, kGrokEyeGlyphY);
-    const uint8_t right = GrokGlyphAlphaAt(x, y, kGrokEyeGlyphRightX, kGrokEyeGlyphY);
-    if (right > alpha) {
-        alpha = right;
-    }
-    if (alpha == 0) {
-        return Rgb888ToPanel565(0x000000);
-    }
-    const uint32_t level = alpha;
-    return Rgb888ToPanel565((level << 16) | (level << 8) | level);
+    return PaintGrokGlyphPixel(x, y, kGrokEyeGlyphAlpha);
+}
+
+inline uint16_t PaintGrokHappyPixel(int x, int y) {
+    return PaintGrokGlyphPixel(x, y, kGrokEyeHappyGlyphAlpha);
 }
 
 inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const SpeakerFace& face,
                                  const PixelRect& preview, const PixelRect& camera,
                                  FaceMood mood = FaceMood::Open, bool left_open = true,
-                                 bool right_open = true, bool grok_logo = true, bool follow_eaf = false) {
+                                 bool right_open = true, bool grok_logo = true, bool follow_eaf = false,
+                                 bool grok_happy = false) {
     if (RectContains(preview, x, y) || RectContains(camera, x, y)) {
         return src;
     }
@@ -488,6 +502,9 @@ inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const S
     if (face.eyes == EyeStyle::GrokLogo) {
         if (grok_logo) {
             return PaintGrokLogoPixel(x, y);
+        }
+        if (grok_happy) {
+            return PaintGrokHappyPixel(x, y);
         }
         const bool bright = PanelPixelLuma(src) >= 280;
         return Rgb888ToPanel565(bright ? 0xFFFFFF : 0x000000);

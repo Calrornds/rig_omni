@@ -76,6 +76,7 @@ static SpeakerFace s_speaker_faces[2] = {};
 static std::atomic<int> s_speaker_face_published{0};
 static std::atomic<int> s_face_mood{static_cast<int>(FaceMood::Open)};
 static std::atomic<int> s_grok_logo{1};
+static std::atomic<int> s_grok_happy{0};
 static std::atomic<int> s_follow_eaf{0};
 static char s_requested_emotion[24] = "neutral";
 static std::atomic<int> s_left_eye_open{1};
@@ -141,6 +142,14 @@ static void PublishGrokLogo(bool show) {
     s_grok_logo.store(show ? 1 : 0, std::memory_order_release);
 }
 
+static bool LoadGrokHappy() {
+    return s_grok_happy.load(std::memory_order_acquire) != 0;
+}
+
+static void PublishGrokHappy(bool show) {
+    s_grok_happy.store(show ? 1 : 0, std::memory_order_release);
+}
+
 static bool LoadFollowEaf() {
     return s_follow_eaf.load(std::memory_order_acquire) != 0;
 }
@@ -183,6 +192,7 @@ static void RecolorFlush(uint16_t* pixels, int width, int rows, int x_start, int
     const bool left_open = s_left_eye_open.load(std::memory_order_acquire) != 0;
     const bool right_open = s_right_eye_open.load(std::memory_order_acquire) != 0;
     const bool grok_logo = LoadGrokLogo();
+    const bool grok_happy = LoadGrokHappy();
     const bool follow_eaf = LoadFollowEaf();
     for (int row = 0; row < rows; ++row) {
         uint16_t* line = pixels + static_cast<size_t>(row) * static_cast<size_t>(width);
@@ -191,7 +201,7 @@ static void RecolorFlush(uint16_t* pixels, int width, int rows, int x_start, int
             const uint16_t src = line[col];
             SampleEyeOpenness(src, x_start + col, y);
             line[col] = RecolorFacePixel(src, x_start + col, y, s_panel_height, face, preview, camera, mood,
-                                         left_open, right_open, grok_logo, follow_eaf);
+                                         left_open, right_open, grok_logo, follow_eaf, grok_happy);
         }
     }
 }
@@ -350,6 +360,7 @@ void EmoteDisplay::SetEmotion(const char* const emotion)
     const char* shown = EmotionForSpeaker(face, s_requested_emotion);
     PublishFaceMood(FaceMoodFromEmotion(shown));
     PublishGrokLogo(face.emotions == EmotionScope::Grok && GrokShowsLogoEyes(shown));
+    PublishGrokHappy(face.emotions == EmotionScope::Grok && GrokShowsHappyEyes(shown));
     PublishFollowEaf(face.eyes == EyeStyle::Anime && GeminiFollowsEaf(shown));
     if (emote_handle_ && shown && strlen(shown) > 0) {
         emote_set_anim_emoji(emote_handle_, shown);

@@ -218,6 +218,9 @@ int main() {
     Expect(!GrokShowsLogoEyes("listen") && !GrokShowsLogoEyes("thinking") && !GrokShowsLogoEyes("happy") &&
                !GrokShowsLogoEyes("sad"),
            "grok leaves non-neutral emotions off the logo");
+    Expect(GrokShowsHappyEyes("happy") && !GrokShowsHappyEyes("laughing") && !GrokShowsHappyEyes("neutral") &&
+               !GrokShowsHappyEyes("sad"),
+           "grok happy glyph is only the happy emotion");
 
     const int left_origin_x = kGrokEyeGlyphLeftX - kGrokEyeGlyphSize / 2;
     const int right_origin_x = kGrokEyeGlyphRightX - kGrokEyeGlyphSize / 2;
@@ -239,12 +242,39 @@ int main() {
     Expect(SameRgb(grok_hole, 0x000000) && SameRgb(grok_ground, 0x000000), "grok logo face stays black");
     Expect(grok.background != 0x0077FF && grok.background != 0xFF6A00, "grok face is not blue or orange");
     const uint16_t navy = Rgb888ToPanel565(0x0C102C);
-    const uint16_t grok_happy_eye = RecolorFacePixel(white, 76, 120, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Happy,
-                                                     true, true, false);
+    const int happy_opaque_x = 81;
+    const int happy_opaque_y = 19;
+    const int happy_tip_x = 87;
+    const int happy_tip_y = 12;
+    const int happy_point_x = 89;
+    const int happy_point_y = 10;
+    Expect(kGrokEyeHappyGlyphAlpha[happy_opaque_y * kGrokEyeGlyphSize + happy_opaque_x] == 255,
+           "happy glyph opaque sample");
+    Expect(kGrokEyeHappyGlyphAlpha[happy_point_y * kGrokEyeGlyphSize + happy_point_x] > 0,
+           "happy glyph keeps the pointed diagonal tip");
+    Expect(kGrokEyeHappyGlyphAlpha[(happy_point_y - 1) * kGrokEyeGlyphSize + happy_point_x] == 0,
+           "happy glyph tip is not rounded past its point");
+    Expect(kGrokEyeHappyGlyphAlpha[happy_tip_y * kGrokEyeGlyphSize + happy_tip_x] > 40,
+           "happy glyph tip stays narrow");
+    const uint16_t grok_happy_eye =
+        RecolorFacePixel(navy, left_origin_x + happy_opaque_x, glyph_origin_y + happy_opaque_y, 240, grok, PixelRect{},
+                         PixelRect{}, FaceMood::Happy, true, true, false, false, true);
+    const uint16_t grok_happy_right =
+        RecolorFacePixel(navy, right_origin_x + happy_opaque_x, glyph_origin_y + happy_opaque_y, 240, grok, PixelRect{},
+                         PixelRect{}, FaceMood::Happy, true, true, false, false, true);
+    const uint16_t grok_happy_tip =
+        RecolorFacePixel(navy, left_origin_x + happy_tip_x, glyph_origin_y + happy_tip_y, 240, grok, PixelRect{},
+                         PixelRect{}, FaceMood::Happy, true, true, false, false, true);
     const uint16_t grok_happy_bg = RecolorFacePixel(navy, 8, 180, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Happy,
-                                                    true, true, false);
-    Expect(SameRgb(grok_happy_eye, 0xFFFFFF), "grok happy keeps the puppy eye shape in white until the approved design");
-    Expect(SameRgb(grok_happy_bg, 0x000000), "grok happy face stays black until the approved design");
+                                                    true, true, false, false, true);
+    Expect(SameRgb(grok_happy_eye, 0xFFFFFF) && SameRgb(grok_happy_right, 0xFFFFFF),
+           "grok happy eyes are white at both centers");
+    Expect(grok_happy_tip != navy && !SameRgb(grok_happy_tip, 0x000000), "grok happy tip stays on the glyph");
+    Expect(SameRgb(grok_happy_bg, 0x000000), "grok happy face stays black");
+    const uint16_t grok_laugh_bg = RecolorFacePixel(navy, left_origin_x + happy_opaque_x, glyph_origin_y + happy_opaque_y,
+                                                    240, grok, PixelRect{}, PixelRect{}, FaceMood::Happy, true, true,
+                                                    false, false, false);
+    Expect(SameRgb(grok_laugh_bg, 0x000000), "grok laughing stays on the puppy shape");
     const uint16_t grok_sad_bg = RecolorFacePixel(navy, 8, 180, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Open, true,
                                                   true, false);
     const uint16_t grok_sad_eye = RecolorFacePixel(white, 76, 120, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Open,
