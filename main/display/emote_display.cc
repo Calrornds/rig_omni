@@ -22,6 +22,7 @@
 
 // FreeRTOS headers
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
 
 // Project headers
@@ -51,9 +52,24 @@ class EmoteDisplay;
 // Helper Functions
 // ============================================================================
 
+static std::atomic<int> s_suppress_flush_notify{0};
+static SemaphoreHandle_t s_held_draw_done = nullptr;
+
 static bool OnFlushIoReady(const esp_lcd_panel_io_handle_t panel_io,
     esp_lcd_panel_io_event_data_t* const edata, void* user_ctx)
 {
+    (void)panel_io;
+    (void)edata;
+    if (s_suppress_flush_notify.load(std::memory_order_acquire) != 0) {
+        if (s_held_draw_done != nullptr) {
+            BaseType_t woken = pdFALSE;
+            xSemaphoreGiveFromISR(s_held_draw_done, &woken);
+            if (woken == pdTRUE) {
+                portYIELD_FROM_ISR();
+            }
+        }
+        return true;
+    }
     emote_handle_t handle = static_cast<emote_handle_t>(user_ctx);
     if (handle) {
         emote_notify_flush_finished(handle);
@@ -81,8 +97,14 @@ static std::atomic<int> s_follow_eaf{0};
 static char s_requested_emotion[24] = "neutral";
 static std::atomic<int> s_left_eye_open{1};
 static std::atomic<int> s_right_eye_open{1};
-static int s_left_eye_bright = 8;
-static int s_right_eye_bright = 8;
+static int s_left_eye_bright = 0;
+static int s_right_eye_bright = 0;
+static uint16_t* s_eye_hold = nullptr;
+static size_t s_eye_hold_pixels = 0;
+static int s_eye_hold_y = 0;
+static int s_eye_hold_rows = 0;
+static int s_eye_hold_width = 0;
+static bool s_eye_frame = false;
 static std::atomic<uint64_t> s_keep_preview{0};
 static std::atomic<uint64_t> s_keep_camera{0};
 
@@ -92,8 +114,8 @@ static void PublishSpeakerFace(const SpeakerFace& face) {
     s_speaker_face_published.store(next, std::memory_order_release);
     s_left_eye_open.store(1, std::memory_order_release);
     s_right_eye_open.store(1, std::memory_order_release);
-    s_left_eye_bright = 8;
-    s_right_eye_bright = 8;
+    s_left_eye_bright = 0;
+    s_right_eye_bright = 0;
 }
 
 static SpeakerFace LoadSpeakerFace() {
@@ -176,17 +198,6 @@ static void RecolorFlush(uint16_t* pixels, int width, int rows, int x_start, int
         return;
     }
     const FaceMood mood = LoadFaceMood();
-    if (y_start == 0) {
-        if (mood == FaceMood::Happy) {
-            s_left_eye_open.store(1, std::memory_order_release);
-            s_right_eye_open.store(1, std::memory_order_release);
-        } else {
-            s_left_eye_open.store(EyeOpenFromBrightCount(s_left_eye_bright) ? 1 : 0, std::memory_order_release);
-            s_right_eye_open.store(EyeOpenFromBrightCount(s_right_eye_bright) ? 1 : 0, std::memory_order_release);
-        }
-        s_left_eye_bright = 0;
-        s_right_eye_bright = 0;
-    }
     const PixelRect preview = UnpackRect(s_keep_preview.load(std::memory_order_acquire));
     const PixelRect camera = UnpackRect(s_keep_camera.load(std::memory_order_acquire));
     const bool left_open = s_left_eye_open.load(std::memory_order_acquire) != 0;
@@ -199,11 +210,105 @@ static void RecolorFlush(uint16_t* pixels, int width, int rows, int x_start, int
         const int y = y_start + row;
         for (int col = 0; col < width; ++col) {
             const uint16_t src = line[col];
-            SampleEyeOpenness(src, x_start + col, y);
             line[col] = RecolorFacePixel(src, x_start + col, y, s_panel_height, face, preview, camera, mood,
                                          left_open, right_open, grok_logo, follow_eaf, grok_happy);
         }
     }
+}
+
+static bool FaceHoldsEyeStrips(const SpeakerFace& face) {
+    return face.active && (face.eyes == EyeStyle::Anime || face.eyes == EyeStyle::Starburst);
+}
+
+static void BeginEyeFrame() {
+    s_left_eye_bright = 0;
+    s_right_eye_bright = 0;
+    s_left_eye_open.store(1, std::memory_order_release);
+    s_right_eye_open.store(1, std::memory_order_release);
+}
+
+static void DecideEyeOpenness() {
+    if (LoadFaceMood() == FaceMood::Happy) {
+        s_left_eye_open.store(1, std::memory_order_release);
+        s_right_eye_open.store(1, std::memory_order_release);
+        return;
+    }
+    s_left_eye_open.store(EyeOpenFromBrightCount(s_left_eye_bright) ? 1 : 0, std::memory_order_release);
+    s_right_eye_open.store(EyeOpenFromBrightCount(s_right_eye_bright) ? 1 : 0, std::memory_order_release);
+}
+
+static void SampleStripEyes(const uint16_t* pixels, int width, int rows, int x_start, int y_start) {
+    for (int row = 0; row < rows; ++row) {
+        const uint16_t* line = pixels + static_cast<size_t>(row) * static_cast<size_t>(width);
+        const int y = y_start + row;
+        for (int col = 0; col < width; ++col) {
+            SampleEyeOpenness(line[col], x_start + col, y);
+        }
+    }
+}
+
+static bool AppendEyeHold(const uint16_t* pixels, int width, int rows, int y_start) {
+    if (s_eye_hold == nullptr || pixels == nullptr || width <= 0 || rows <= 0) {
+        return false;
+    }
+    if (s_eye_hold_rows == 0) {
+        s_eye_hold_y = y_start;
+        s_eye_hold_width = width;
+    }
+    if (width != s_eye_hold_width || y_start != s_eye_hold_y + s_eye_hold_rows) {
+        return false;
+    }
+    const size_t next_rows = static_cast<size_t>(s_eye_hold_rows + rows);
+    if (next_rows * static_cast<size_t>(width) > s_eye_hold_pixels) {
+        return false;
+    }
+    memcpy(s_eye_hold + static_cast<size_t>(s_eye_hold_rows) * static_cast<size_t>(width), pixels,
+           static_cast<size_t>(rows) * static_cast<size_t>(width) * sizeof(uint16_t));
+    s_eye_hold_rows += rows;
+    return true;
+}
+
+static void DrawEyeHold(esp_lcd_panel_handle_t panel) {
+    if (s_eye_hold_rows <= 0 || panel == nullptr || s_eye_hold == nullptr) {
+        s_eye_hold_rows = 0;
+        return;
+    }
+    DecideEyeOpenness();
+    const int width = s_eye_hold_width;
+    const int bounce_rows =
+        (width > 0 && s_flush_bounce_size > 0) ? static_cast<int>(s_flush_bounce_size / (sizeof(uint16_t) * static_cast<size_t>(width)))
+                                              : 0;
+    if (bounce_rows <= 0 || s_flush_bounce[0] == nullptr || s_flush_bounce[1] == nullptr || s_held_draw_done == nullptr) {
+        s_eye_hold_rows = 0;
+        return;
+    }
+    s_suppress_flush_notify.store(1, std::memory_order_release);
+    int drawn = 0;
+    while (drawn < s_eye_hold_rows) {
+        int rows = s_eye_hold_rows - drawn;
+        if (rows > bounce_rows) {
+            rows = bounce_rows;
+        }
+        uint16_t* pixels = s_flush_bounce[s_flush_bounce_idx];
+        memcpy(pixels, s_eye_hold + static_cast<size_t>(drawn) * static_cast<size_t>(width),
+               static_cast<size_t>(rows) * static_cast<size_t>(width) * sizeof(uint16_t));
+        const int y = s_eye_hold_y + drawn;
+        RecolorFlush(pixels, width, rows, 0, y);
+        while (xSemaphoreTake(s_held_draw_done, 0) == pdTRUE) {
+        }
+        const esp_err_t err = esp_lcd_panel_draw_bitmap(panel, 0, y, width, y + rows, pixels);
+        if (err == ESP_OK) {
+            if (xSemaphoreTake(s_held_draw_done, pdMS_TO_TICKS(80)) != pdTRUE) {
+                ESP_LOGW(TAG, "held eye strip timed out");
+            }
+        } else {
+            ESP_LOGW(TAG, "held eye strip failed: %s", esp_err_to_name(err));
+        }
+        s_flush_bounce_idx ^= 1;
+        drawn += rows;
+    }
+    s_suppress_flush_notify.store(0, std::memory_order_release);
+    s_eye_hold_rows = 0;
 }
 
 static void OnFlushCallback(int x_start, int y_start, int x_end, int y_end, const void* data, emote_handle_t handle)
@@ -211,12 +316,35 @@ static void OnFlushCallback(int x_start, int y_start, int x_end, int y_end, cons
     esp_lcd_panel_handle_t panel = (esp_lcd_panel_handle_t)emote_get_user_data(handle);
     if (panel != nullptr) {
         const int rows = y_end - y_start;
-        const size_t len = static_cast<size_t>(x_end - x_start) * static_cast<size_t>(rows) * sizeof(uint16_t);
+        const int width = x_end - x_start;
+        const SpeakerFace face = LoadSpeakerFace();
+        if (y_start == 0 && s_eye_hold_rows > 0) {
+            DrawEyeHold(panel);
+        }
+        if (y_start == 0) {
+            s_eye_frame = FaceHoldsEyeStrips(face) && x_start == 0 && width == s_panel_width && s_eye_hold != nullptr;
+            BeginEyeFrame();
+        }
+        const bool hold_strip = s_eye_frame && FaceHoldsEyeStrips(face) && y_start <= kEyeSampleY1 && y_end > kEyeSampleY0;
+        if (hold_strip && AppendEyeHold(static_cast<const uint16_t*>(data), width, rows, y_start)) {
+            SampleStripEyes(static_cast<const uint16_t*>(data), width, rows, x_start, y_start);
+            if (y_end > kEyeSampleY1 || y_end >= s_panel_height) {
+                DrawEyeHold(panel);
+            }
+            emote_notify_flush_finished(handle);
+            return;
+        }
+        if (hold_strip) {
+            if (s_eye_hold_rows > 0) {
+                DrawEyeHold(panel);
+            }
+            s_eye_frame = false;
+        }
+        const size_t len = static_cast<size_t>(width) * static_cast<size_t>(rows) * sizeof(uint16_t);
         const void* src = data;
         if (len <= s_flush_bounce_size && s_flush_bounce[0] != nullptr && s_flush_bounce[1] != nullptr) {
             uint16_t* pixels = s_flush_bounce[s_flush_bounce_idx];
             memcpy(pixels, data, len);
-            const int width = rows > 0 ? static_cast<int>(len / (sizeof(uint16_t) * static_cast<size_t>(rows))) : 0;
             RecolorFlush(pixels, width, rows, x_start, y_start);
             src = pixels;
             s_flush_bounce_idx ^= 1;
@@ -255,6 +383,14 @@ static void FreeFlushBounce()
         buf = nullptr;
     }
     s_flush_bounce_size = 0;
+    heap_caps_free(s_eye_hold);
+    s_eye_hold = nullptr;
+    s_eye_hold_pixels = 0;
+    s_eye_hold_rows = 0;
+    if (s_held_draw_done != nullptr) {
+        vSemaphoreDelete(s_held_draw_done);
+        s_held_draw_done = nullptr;
+    }
 }
 
 // ============================================================================
@@ -306,6 +442,15 @@ static emote_handle_t InitializeEmote(const esp_lcd_panel_handle_t panel, const 
 
     // 条带缓冲确定后分配持久 SPI bounce（在首次 flush 前完成）
     AllocateFlushBounce(emote_cfg.buffers.buf_pixels);
+    s_eye_hold_pixels = static_cast<size_t>(width) * 192;
+    s_eye_hold = static_cast<uint16_t*>(heap_caps_malloc(s_eye_hold_pixels * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (s_eye_hold == nullptr) {
+        s_eye_hold_pixels = 0;
+        ESP_LOGW(TAG, "Eye hold buffer allocation failed");
+    }
+    if (s_held_draw_done == nullptr) {
+        s_held_draw_done = xSemaphoreCreateBinary();
+    }
 
     return emote_handle;
 }

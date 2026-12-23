@@ -206,10 +206,27 @@ int main() {
            "gemini and nemo keep every emotion");
     Expect(std::strcmp(EmotionForSpeaker(claude, "happy"), "neutral") == 0, "claude maps happy back to neutral");
     Expect(std::strcmp(EmotionForSpeaker(nemo, "sad"), "sad") == 0, "nemo keeps sad");
-    Expect(GeminiFollowsEaf("sad") && GeminiFollowsEaf("listen") && !GeminiFollowsEaf("neutral") &&
-               !GeminiFollowsEaf("happy"),
-           "gemini follows the puppy eaf outside neutral happy and sleepy");
+    Expect(!GeminiFollowsEaf("sad") && !GeminiFollowsEaf("listen") && !GeminiFollowsEaf("thinking") &&
+               !GeminiFollowsEaf("neutral") && !GeminiFollowsEaf("happy"),
+           "gemini keeps anime eyes on every emotion");
+    const uint16_t wave = Rgb888ToPanel565(0xFFFFFF);
+    const uint16_t hand = Rgb888ToPanel565(0xF4CCB8);
+    const uint16_t glass = Rgb888ToPanel565(0x5197FC);
+    Expect(SameRgb(RecolorFacePixel(wave, 24, 120, 240, claude, PixelRect{}, PixelRect{}), 0xFFFFFF),
+           "claude listen keeps the waves");
+    Expect(RecolorFacePixel(hand, 120, 180, 240, claude, PixelRect{}, PixelRect{}) == hand,
+           "claude thinking keeps the hand");
+    Expect(SameRgb(RecolorFacePixel(wave, 24, 120, 240, gemini, PixelRect{}, PixelRect{}), 0xFFFFFF),
+           "gemini listen keeps the waves");
+    Expect(RecolorFacePixel(hand, 120, 180, 240, gemini, PixelRect{}, PixelRect{}) == hand,
+           "gemini thinking keeps the hand");
+    Expect(RecolorFacePixel(glass, 40, 114, 240, gemini, PixelRect{}, PixelRect{}) == glass,
+           "gemini cool keeps the glasses");
+    Expect(FaceAccessoryPixel(wave, 24, 120) && !FaceAccessoryPixel(wave, 40, 120),
+           "puppy eye whites stay inside the eye mask");
     Expect(FaceMoodFromEmotion("happy") == FaceMood::Happy, "happy emotion maps");
+    Expect(FaceMoodFromEmotion("loving") == FaceMood::Open, "loving keeps open anime eyes");
+    Expect(FaceMoodFromEmotion("silly") == FaceMood::Open, "silly keeps open anime eyes");
     Expect(FaceMoodFromEmotion("neutral") == FaceMood::Open, "neutral emotion maps");
     Expect(FaceMoodFromEmotion("sleepy") == FaceMood::Sleepy, "sleepy emotion maps");
 
@@ -282,12 +299,15 @@ int main() {
     Expect(SameRgb(grok_sad_bg, 0x000000) && SameRgb(grok_sad_eye, 0xFFFFFF),
            "grok other emotions keep puppy shapes on black");
     const uint16_t gemini_sad_eye = RecolorFacePixel(white, 76, 120, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Open,
-                                                     true, true, true, true);
+                                                     true, true, true, false);
     const uint16_t gemini_sad_bg = RecolorFacePixel(navy, 8, 180, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Open,
-                                                    true, true, true, true);
-    Expect(SameRgb(gemini_sad_eye, 0xFFFFFF), "gemini sad keeps the puppy eye shape");
+                                                    true, true, true, false);
+    const uint16_t gemini_sad_rim = RecolorFacePixel(white, 40, 120, 240, gemini, PixelRect{}, PixelRect{});
+    const uint16_t gemini_rim_bg = Rgb888ToPanel565(FaceBackgroundRgb(120, 240, gemini));
+    Expect(SameRgb(gemini_sad_eye, 0x12062E), "gemini sad keeps anime eyes");
     Expect(gemini_sad_bg != gemini_sad_eye && !SameRgb(gemini_sad_bg, 0x0C102C),
-           "gemini sad keeps the gradient behind the puppy eyes");
+           "gemini sad keeps the gradient behind the anime eyes");
+    Expect(gemini_sad_rim == gemini_rim_bg, "gemini hides the puppy eye rim");
     Expect(RecolorFacePixel(photo_dark, left_origin_x + opaque_x, glyph_origin_y + opaque_y, 240, grok, full,
                             PixelRect{}) == photo_dark,
            "grok preview keeps photo pixel");

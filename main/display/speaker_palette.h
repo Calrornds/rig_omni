@@ -143,8 +143,7 @@ inline FaceMood FaceMoodFromEmotion(const char* emotion) {
         return FaceMood::Open;
     }
     if (std::strcmp(emotion, "happy") == 0 || std::strcmp(emotion, "laughing") == 0 ||
-        std::strcmp(emotion, "loving") == 0 || std::strcmp(emotion, "kiss") == 0 ||
-        std::strcmp(emotion, "silly") == 0) {
+        std::strcmp(emotion, "kiss") == 0) {
         return FaceMood::Happy;
     }
     if (std::strcmp(emotion, "sleepy") == 0 || std::strcmp(emotion, "relaxed") == 0) {
@@ -154,13 +153,8 @@ inline FaceMood FaceMoodFromEmotion(const char* emotion) {
 }
 
 inline bool GeminiFollowsEaf(const char* emotion) {
-    if (emotion == nullptr || emotion[0] == '\0') {
-        return false;
-    }
-    if (EmotionIsQuery(emotion)) {
-        return std::strcmp(emotion, "neutral") != 0;
-    }
-    return FaceMoodFromEmotion(emotion) == FaceMood::Open;
+    (void)emotion;
+    return false;
 }
 
 inline int MixChannel(int from, int to, int t, int denom) {
@@ -268,6 +262,14 @@ constexpr int kEyeSampleRightX1 = 212;
 constexpr int kEyeSampleY0 = 58;
 constexpr int kEyeSampleY1 = 168;
 constexpr int kEyeOpenBrightMin = 200;
+constexpr int kPuppyEyeLeftX0 = 30;
+constexpr int kPuppyEyeLeftX1 = 112;
+constexpr int kPuppyEyeRightX0 = 128;
+constexpr int kPuppyEyeRightX1 = 210;
+constexpr int kPuppyEyeY0 = 50;
+constexpr int kPuppyEyeY1 = 166;
+constexpr int kFaceDrawnLumaMin = 120;
+constexpr int kFaceEyeToneSpanMax = 40;
 
 inline bool EyeSampleContains(int x, int y, bool left) {
     if (y < kEyeSampleY0 || y > kEyeSampleY1) {
@@ -281,6 +283,63 @@ inline bool EyeSampleContains(int x, int y, bool left) {
 
 inline bool EyeOpenFromBrightCount(int bright_count) {
     return bright_count >= kEyeOpenBrightMin;
+}
+
+inline void PanelPixelRgb(uint16_t panel, int* r, int* g, int* b) {
+    const uint16_t color = static_cast<uint16_t>((panel << 8) | (panel >> 8));
+    *r = ((color >> 11) & 0x1F) * 8;
+    *g = ((color >> 5) & 0x3F) * 4;
+    *b = (color & 0x1F) * 8;
+}
+
+inline bool FacePixelDrawn(uint16_t src) {
+    return PanelPixelLuma(src) >= kFaceDrawnLumaMin;
+}
+
+inline bool FacePixelEyeTone(uint16_t src) {
+    int r = 0;
+    int g = 0;
+    int b = 0;
+    PanelPixelRgb(src, &r, &g, &b);
+    int hi = r;
+    if (g > hi) {
+        hi = g;
+    }
+    if (b > hi) {
+        hi = b;
+    }
+    int lo = r;
+    if (g < lo) {
+        lo = g;
+    }
+    if (b < lo) {
+        lo = b;
+    }
+    return hi - lo <= kFaceEyeToneSpanMax;
+}
+
+inline bool PuppyEyeRegionContains(int x, int y) {
+    if (y < kPuppyEyeY0 || y > kPuppyEyeY1) {
+        return false;
+    }
+    return (x >= kPuppyEyeLeftX0 && x <= kPuppyEyeLeftX1) || (x >= kPuppyEyeRightX0 && x <= kPuppyEyeRightX1);
+}
+
+inline bool FaceAccessoryPixel(uint16_t src, int x, int y) {
+    if (!FacePixelDrawn(src)) {
+        return false;
+    }
+    if (!FacePixelEyeTone(src)) {
+        return true;
+    }
+    return !PuppyEyeRegionContains(x, y);
+}
+
+inline uint16_t RecolorAccessoryPixel(uint16_t src, const SpeakerFace& face) {
+    if (FacePixelEyeTone(src)) {
+        return Rgb888ToPanel565(face.foreground);
+    }
+    return src;
 }
 
 inline int Dist2(int x0, int y0, int x1, int y1) {
@@ -514,9 +573,12 @@ inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const S
         shaped.eyes = EyeStyle::Standard;
         return RecolorPixel(src, y, height, shaped);
     }
+    if (FaceAccessoryPixel(src, x, y)) {
+        return RecolorAccessoryPixel(src, face);
+    }
     uint32_t eye = 0;
     if (CustomEyeRgb(x, y, face, mood, left_open, right_open, &eye)) {
         return Rgb888ToPanel565(eye);
     }
-    return RecolorPixel(src, y, height, face);
+    return Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
 }
