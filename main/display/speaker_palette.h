@@ -273,8 +273,17 @@ inline uint16_t RecolorPixel(uint16_t src, int y, int height, const SpeakerFace&
 constexpr int kFaceEyeLeftX = 76;
 constexpr int kFaceEyeRightX = 164;
 constexpr int kFaceEyeY = 120;
-constexpr int kAnimeEyeRx = 32;
-constexpr int kAnimeEyeRy = 46;
+constexpr int kGemiEyeLeftX = 71;
+constexpr int kGemiEyeRightX = 168;
+constexpr int kGemiEyeY = 120;
+constexpr int kAnimeEyeRx = 43;
+constexpr int kAnimeEyeRy = 58;
+constexpr int kGemiHoldY0 = 28;
+constexpr int kGemiHoldY1 = 190;
+constexpr int kGemiGlassX0 = 28;
+constexpr int kGemiGlassY0 = 82;
+constexpr int kGemiGlassX1 = 215;
+constexpr int kGemiGlassY1 = 157;
 constexpr int kStarburstRadius = 34;
 constexpr int kEyeSampleLeftX0 = 28;
 constexpr int kEyeSampleLeftX1 = 112;
@@ -363,6 +372,218 @@ inline uint16_t RecolorAccessoryPixel(uint16_t src, const SpeakerFace& face) {
     return src;
 }
 
+inline bool GemiGlassPixel(uint16_t src) {
+    int r = 0;
+    int g = 0;
+    int b = 0;
+    PanelPixelRgb(src, &r, &g, &b);
+    return b > 150 && g > 140 && r < 140 && g > r + 30;
+}
+
+inline bool GemiGrayPixel(uint16_t src) {
+    return FacePixelDrawn(src) && FacePixelEyeTone(src);
+}
+
+inline void MarkGemiWhiteAccessories(const uint16_t* frame, int width, int height, uint8_t* keep, int* stack,
+                                    int stack_cap) {
+    if (frame == nullptr || keep == nullptr || stack == nullptr || width <= 0 || height <= 0 || stack_cap <= 0) {
+        return;
+    }
+    const int count = width * height;
+    for (int i = 0; i < count; ++i) {
+        keep[i] = 0;
+    }
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const int start = y * width + x;
+            if (keep[start] != 0 || !GemiGrayPixel(frame[start])) {
+                continue;
+            }
+            int stack_n = 0;
+            int pixels = 0;
+            int min_x = x;
+            int max_x = x;
+            int min_y = y;
+            int max_y = y;
+            bool overflow = false;
+            stack[stack_n++] = start;
+            keep[start] = 2;
+            while (stack_n > 0) {
+                const int at = stack[--stack_n];
+                const int cx = at % width;
+                const int cy = at / width;
+                pixels += 1;
+                if (cx < min_x) {
+                    min_x = cx;
+                }
+                if (cx > max_x) {
+                    max_x = cx;
+                }
+                if (cy < min_y) {
+                    min_y = cy;
+                }
+                if (cy > max_y) {
+                    max_y = cy;
+                }
+                const int next[4] = {at - 1, at + 1, at - width, at + width};
+                const bool ok[4] = {cx > 0, cx + 1 < width, cy > 0, cy + 1 < height};
+                for (int n = 0; n < 4; ++n) {
+                    if (!ok[n] || keep[next[n]] != 0 || !GemiGrayPixel(frame[next[n]])) {
+                        continue;
+                    }
+                    if (stack_n >= stack_cap) {
+                        overflow = true;
+                        continue;
+                    }
+                    keep[next[n]] = 2;
+                    stack[stack_n++] = next[n];
+                }
+            }
+            const int box_w = max_x - min_x + 1;
+            const int box_h = max_y - min_y + 1;
+            const bool accessory = !overflow && pixels <= 400 && box_w <= 40 && box_h <= 42 && min_y < 72;
+            for (int i = 0; i < count; ++i) {
+                if (keep[i] == 2) {
+                    keep[i] = accessory ? 1 : 3;
+                }
+            }
+        }
+    }
+    for (int i = 0; i < count; ++i) {
+        if (keep[i] != 1) {
+            keep[i] = 0;
+        }
+    }
+}
+
+inline bool FrameHasGemiGlasses(const uint16_t* frame, int width, int height) {
+    if (frame == nullptr || width <= 0 || height <= 0) {
+        return false;
+    }
+    int found = 0;
+    int min_x = width;
+    int min_y = height;
+    int max_x = 0;
+    int max_y = 0;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            if (!GemiGlassPixel(frame[y * width + x])) {
+                continue;
+            }
+            found += 1;
+            if (x < min_x) {
+                min_x = x;
+            }
+            if (x > max_x) {
+                max_x = x;
+            }
+            if (y < min_y) {
+                min_y = y;
+            }
+            if (y > max_y) {
+                max_y = y;
+            }
+        }
+    }
+    return found >= 400 && (max_x - min_x) >= 150 && (max_y - min_y) >= 70 && min_y <= 90;
+}
+
+inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, bool left_open, bool right_open,
+                         uint32_t* rgb);
+
+inline bool InOval(int x, int y, int cx, int cy, int rx, int ry);
+
+inline bool InRoundRect(int x, int y, int x0, int y0, int x1, int y1, int radius) {
+    if (x < x0 || x > x1 || y < y0 || y > y1) {
+        return false;
+    }
+    int cx = x;
+    int cy = y;
+    if (x < x0 + radius) {
+        cx = x0 + radius;
+    } else if (x > x1 - radius) {
+        cx = x1 - radius;
+    }
+    if (y < y0 + radius) {
+        cy = y0 + radius;
+    } else if (y > y1 - radius) {
+        cy = y1 - radius;
+    }
+    const int dx = x - cx;
+    const int dy = y - cy;
+    return dx * dx + dy * dy <= radius * radius;
+}
+
+inline bool GemiLensContains(int x, int y) {
+    return InRoundRect(x, y, 36, 90, 103, 149, 10) || InRoundRect(x, y, 140, 90, 207, 149, 10);
+}
+
+inline bool GemiGlassFrameAt(int x, int y) {
+    const bool left = InRoundRect(x, y, 28, 82, 111, 157, 16) && !InRoundRect(x, y, 36, 90, 103, 149, 10);
+    const bool right = InRoundRect(x, y, 132, 82, 215, 157, 16) && !InRoundRect(x, y, 140, 90, 207, 149, 10);
+    const bool bridge = x >= 104 && x <= 139 && y >= 102 && y <= 112;
+    return left || right || bridge;
+}
+
+inline bool GemiTempleAt(int x, int y) {
+    const bool left = x >= 4 && x <= 27 && y >= 105 && y <= 111;
+    const bool right = x >= 216 && x <= 236 && y >= 105 && y <= 111;
+    return left || right;
+}
+
+inline uint16_t DarkenGemiLens(uint16_t src) {
+    int r = 0;
+    int g = 0;
+    int b = 0;
+    PanelPixelRgb(src, &r, &g, &b);
+    r = r * 3 / 5;
+    g = g * 3 / 5;
+    b = b * 3 / 5 + 16;
+    if (b > 255) {
+        b = 255;
+    }
+    return Rgb888ToPanel565((static_cast<uint32_t>(r) << 16) | (static_cast<uint32_t>(g) << 8) | static_cast<uint32_t>(b));
+}
+
+inline void ScaleGemiGlasses(const uint16_t* src, uint16_t* dst, int width, int height, const SpeakerFace& face,
+                            uint8_t* scratch) {
+    (void)scratch;
+    if (src == nullptr || dst == nullptr || !FrameHasGemiGlasses(src, width, height)) {
+        return;
+    }
+    uint16_t glass = 0;
+    bool have_glass = false;
+    for (int i = 0; i < width * height; ++i) {
+        if (GemiGlassPixel(src[i])) {
+            glass = src[i];
+            have_glass = true;
+            break;
+        }
+    }
+    if (!have_glass) {
+        return;
+    }
+    const uint16_t temple = Rgb888ToPanel565(face.foreground);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const int i = y * width + x;
+            const uint16_t ground = Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+            const bool eye = InOval(x, y, kGemiEyeLeftX, kGemiEyeY, kAnimeEyeRx, kAnimeEyeRy) ||
+                             InOval(x, y, kGemiEyeRightX, kGemiEyeY, kAnimeEyeRx, kAnimeEyeRy);
+            if (eye && !GemiLensContains(x, y)) {
+                dst[i] = ground;
+            } else if (GemiLensContains(x, y)) {
+                dst[i] = dst[i] == ground ? Rgb888ToPanel565(0x2A114F) : DarkenGemiLens(dst[i]);
+            }
+            if (GemiGlassFrameAt(x, y)) {
+                dst[i] = glass;
+            } else if (GemiTempleAt(x, y)) {
+                dst[i] = temple;
+            }
+        }
+    }
+}
+
 inline int Dist2(int x0, int y0, int x1, int y1) {
     const int dx = x0 - x1;
     const int dy = y0 - y1;
@@ -419,23 +640,24 @@ inline bool SparkleAt(int x, int y, int cx, int cy) {
 
 inline bool HappyArcAt(int x, int y, int cx, int cy) {
     const int dx = x - cx;
-    const int dy = y - (cy - 6);
-    const int r2 = dx * dx + dy * dy;
-    if (r2 < 18 * 18 || r2 > 28 * 28) {
+    const int dy = y - (cy + 28);
+    const int outer = dx * dx * 46 * 46 + dy * dy * 52 * 52;
+    const int inner = dx * dx * 26 * 26 + dy * dy * 32 * 32;
+    if (outer > 52 * 52 * 46 * 46 || inner < 32 * 32 * 26 * 26) {
         return false;
     }
-    return dy <= 4;
+    return dy <= 18;
 }
 
 inline bool ClosedLidAt(int x, int y, int cx, int cy) {
-    return NearSegment(x, y, cx - 26, cy + 2, cx + 26, cy + 2, 4);
+    return NearSegment(x, y, cx - 40, cy - 16, cx + 40, cy - 16, 6);
 }
 
 inline bool SleepyLidAt(int x, int y, int cx, int cy) {
     const int dx = x - cx;
-    const int dy = y - (cy + 2);
+    const int dy = y - (cy - 38);
     const int r2 = dx * dx + dy * dy;
-    if (r2 < 16 * 16 || r2 > 28 * 28) {
+    if (r2 < 28 * 28 || r2 > 42 * 42) {
         return false;
     }
     return dy >= -2;
@@ -443,25 +665,25 @@ inline bool SleepyLidAt(int x, int y, int cx, int cy) {
 
 inline int SadLidY(int x, int cx, bool left) {
     const int outward = left ? (cx - x) : (x - cx);
-    return kFaceEyeY + 2 + outward / 2;
+    return kGemiEyeY + 4 + outward / 2;
 }
 
 inline int AngryLidY(int x, int cx, bool left) {
     const int inward = left ? (x - cx) : (cx - x);
-    return kFaceEyeY - 8 + inward / 2;
+    return kGemiEyeY - 10 + inward / 2;
 }
 
 inline bool AnimeOpenEyeRgb(int x, int y, int cx, int cy, bool sleepy, uint32_t* rgb) {
     const int rx = kAnimeEyeRx;
-    const int ry = sleepy ? 30 : kAnimeEyeRy;
+    const int ry = sleepy ? 38 : kAnimeEyeRy;
     const int eye_cy = sleepy ? cy + 8 : cy;
     if (!InOval(x, y, cx, eye_cy, rx, ry)) {
         return false;
     }
     *rgb = 0xFFFFFF;
-    const int iris_rx = sleepy ? 18 : 22;
-    const int iris_ry = sleepy ? 20 : 30;
-    const int iris_cy = eye_cy + (sleepy ? 2 : 2);
+    const int iris_rx = sleepy ? 24 : 30;
+    const int iris_ry = sleepy ? 25 : 38;
+    const int iris_cy = eye_cy + 2;
     if (!InOval(x, y, cx, iris_cy, iris_rx, iris_ry)) {
         return true;
     }
@@ -471,12 +693,12 @@ inline bool AnimeOpenEyeRgb(int x, int y, int cx, int cy, bool sleepy, uint32_t*
     if (y >= iris_cy + iris_ry / 4) {
         *rgb = 0xF472B6;
     }
-    if (InOval(x, y, cx, iris_cy + 2, sleepy ? 8 : 11, sleepy ? 10 : 16)) {
+    if (InOval(x, y, cx, iris_cy + 3, sleepy ? 11 : 15, sleepy ? 13 : 20)) {
         *rgb = 0x12062E;
     }
-    if (InCircle(x, y, cx - 10, iris_cy - 12, 7) || InCircle(x, y, cx + 9, iris_cy - 6, 4) ||
-        InCircle(x, y, cx - 4, iris_cy + 10, 3) || InCircle(x, y, cx + 6, iris_cy + 8, 2) ||
-        InCircle(x, y, cx - 12, iris_cy + 2, 2)) {
+    if (InCircle(x, y, cx - 13, iris_cy - 15, 9) || InCircle(x, y, cx + 12, iris_cy - 8, 5) ||
+        InCircle(x, y, cx - 5, iris_cy + 13, 4) || InCircle(x, y, cx + 8, iris_cy + 10, 3) ||
+        InCircle(x, y, cx - 16, iris_cy + 3, 3)) {
         *rgb = 0xFFFFFF;
     }
     return true;
@@ -486,7 +708,7 @@ inline bool AnimeLidEyeRgb(int x, int y, int cx, int cy, int lid_y, uint32_t* rg
     if (y < lid_y - 3) {
         return false;
     }
-    if (y <= lid_y + 3 && InOval(x, y, cx, cy, kAnimeEyeRx + 3, kAnimeEyeRy + 2)) {
+    if (y <= lid_y + 3 && InOval(x, y, cx, cy, kAnimeEyeRx, kAnimeEyeRy)) {
         *rgb = 0x12081F;
         return true;
     }
@@ -518,11 +740,12 @@ inline bool StarburstOpenEyeRgb(int x, int y, int cx, int cy, bool sleepy, uint3
 
 inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, bool left_open,
                          bool right_open, uint32_t* rgb) {
-    const int centers[2] = {kFaceEyeLeftX, kFaceEyeRightX};
+    const bool anime = face.eyes == EyeStyle::Anime;
+    const int centers[2] = {anime ? kGemiEyeLeftX : kFaceEyeLeftX, anime ? kGemiEyeRightX : kFaceEyeRightX};
     const bool open[2] = {left_open, right_open};
     for (int i = 0; i < 2; ++i) {
         const int cx = centers[i];
-        const int cy = kFaceEyeY;
+        const int cy = anime ? kGemiEyeY : kFaceEyeY;
         if (mood == FaceMood::Happy && face.eyes != EyeStyle::Starburst) {
             if (HappyArcAt(x, y, cx, cy)) {
                 *rgb = 0xFFFFFF;
@@ -570,13 +793,13 @@ inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, b
                 continue;
             }
             if (mood == FaceMood::Shy) {
-                if (AnimeLidEyeRgb(x, y, cx, cy, cy + 16, rgb)) {
+                if (AnimeLidEyeRgb(x, y, cx, cy, cy + 24, rgb)) {
                     return true;
                 }
                 continue;
             }
             if (mood == FaceMood::Confused && i == 1) {
-                if (AnimeLidEyeRgb(x, y, cx, cy, cy + 8, rgb)) {
+                if (AnimeLidEyeRgb(x, y, cx, cy, cy + 12, rgb)) {
                     return true;
                 }
                 continue;
@@ -592,8 +815,8 @@ inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, b
     }
     if (mood == FaceMood::Happy) {
         if (face.eyes == EyeStyle::Anime) {
-            if (SparkleAt(x, y, 36, 78) || SparkleAt(x, y, 204, 78) || SparkleAt(x, y, 120, 64) ||
-                SparkleAt(x, y, 48, 148) || SparkleAt(x, y, 192, 148)) {
+            if (SparkleAt(x, y, 24, 52) || SparkleAt(x, y, 216, 52) || SparkleAt(x, y, 120, 48) ||
+                SparkleAt(x, y, 22, 168) || SparkleAt(x, y, 218, 168)) {
                 *rgb = 0xFFFFFF;
                 return true;
             }
@@ -605,7 +828,7 @@ inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, b
         }
     } else if (face.eyes == EyeStyle::Anime && mood != FaceMood::Sleepy && mood != FaceMood::Kiss && left_open &&
                right_open) {
-        if (SparkleAt(x, y, 34, 76) || SparkleAt(x, y, 206, 76)) {
+        if (SparkleAt(x, y, 22, 50) || SparkleAt(x, y, 218, 50)) {
             *rgb = 0xFFFFFF;
             return true;
         }
@@ -647,7 +870,8 @@ inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const S
                                  const PixelRect& preview, const PixelRect& camera,
                                  FaceMood mood = FaceMood::Open, bool left_open = true,
                                  bool right_open = true, bool grok_logo = true, bool follow_eaf = false,
-                                 bool grok_happy = false) {
+                                 bool grok_happy = false, const uint8_t* gemi_keep = nullptr,
+                                 bool hide_gemi_glass = false) {
     if (RectContains(preview, x, y) || RectContains(camera, x, y)) {
         return src;
     }
@@ -669,7 +893,13 @@ inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const S
         shaped.eyes = EyeStyle::Standard;
         return RecolorPixel(src, y, height, shaped);
     }
+    if (gemi_keep != nullptr && face.eyes == EyeStyle::Anime && gemi_keep[y * 240 + x] != 0) {
+        return RecolorAccessoryPixel(src, face);
+    }
     if (FaceAccessoryPixel(src, x, y)) {
+        if (hide_gemi_glass && face.eyes == EyeStyle::Anime && GemiGlassPixel(src)) {
+            return Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+        }
         return RecolorAccessoryPixel(src, face);
     }
     uint32_t eye = 0;
@@ -677,4 +907,21 @@ inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const S
         return Rgb888ToPanel565(eye);
     }
     return Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+}
+
+inline void RecolorGemiFrame(const uint16_t* src, uint16_t* dst, int width, int height, const SpeakerFace& face,
+                            FaceMood mood, bool left_open, bool right_open, uint8_t* keep, int* stack, int stack_cap) {
+    if (src == nullptr || dst == nullptr || width <= 0 || height <= 0) {
+        return;
+    }
+    MarkGemiWhiteAccessories(src, width, height, keep, stack, stack_cap);
+    const bool hide_glass = FrameHasGemiGlasses(src, width, height);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const int i = y * width + x;
+            dst[i] = RecolorFacePixel(src[i], x, y, height, face, PixelRect{}, PixelRect{}, mood, left_open, right_open,
+                                      true, false, false, keep, hide_glass);
+        }
+    }
+    ScaleGemiGlasses(src, dst, width, height, face, keep);
 }

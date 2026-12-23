@@ -166,15 +166,17 @@ int main() {
     Expect(RecolorFacePixel(photo_mid, 8, 180, 240, nemo, full, badge) == photo_mid,
            "full preview keeps the photo under the palette");
 
-    Expect(kFaceEyeLeftX == 76 && kFaceEyeRightX == 164 && kFaceEyeY == 120, "gemini and claude eye centers");
-    const uint16_t gemini_sclera = RecolorFacePixel(black, kFaceEyeLeftX + 26, kFaceEyeY, 240, gemini,
+    Expect(kFaceEyeLeftX == 76 && kFaceEyeRightX == 164 && kFaceEyeY == 120, "claude eye centers stay put");
+    Expect(kGemiEyeLeftX == 71 && kGemiEyeRightX == 168 && kAnimeEyeRx == 43 && kAnimeEyeRy == 58,
+           "gemini anime eyes match the design size");
+    const uint16_t gemini_sclera = RecolorFacePixel(black, kGemiEyeLeftX + 36, kGemiEyeY, 240, gemini,
                                                     PixelRect{}, PixelRect{});
-    const uint16_t gemini_pupil = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY + 2, 240, gemini,
+    const uint16_t gemini_pupil = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY + 2, 240, gemini,
                                                    PixelRect{}, PixelRect{});
     const uint16_t gemini_ground = RecolorFacePixel(black, 8, 180, 240, gemini, PixelRect{}, PixelRect{});
-    const uint16_t gemini_tall = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY + 40, 240, gemini,
+    const uint16_t gemini_tall = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY + 50, 240, gemini,
                                                   PixelRect{}, PixelRect{});
-    const uint16_t gemini_wide = RecolorFacePixel(black, kFaceEyeLeftX + 40, kFaceEyeY, 240, gemini,
+    const uint16_t gemini_wide = RecolorFacePixel(black, kGemiEyeLeftX + 50, kGemiEyeY, 240, gemini,
                                                   PixelRect{}, PixelRect{});
     Expect(SameRgb(gemini_sclera, 0xFFFFFF), "gemini anime sclera is white");
     Expect(SameRgb(gemini_pupil, 0x12062E), "gemini anime pupil");
@@ -184,10 +186,10 @@ int main() {
            "gemini anime eye is narrower than it is tall");
     Expect(EyeOpenFromBrightCount(2800) && !EyeOpenFromBrightCount(80), "eaf blink follows sclera area");
     Expect(EyeSampleContains(76, 120, true) && EyeSampleContains(164, 120, false), "blink samples the eaf eye boxes");
-    const uint16_t gemini_happy = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY - 29, 240, gemini,
+    const uint16_t gemini_happy = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY - 16, 240, gemini,
                                                    PixelRect{}, PixelRect{}, FaceMood::Happy);
     Expect(SameRgb(gemini_happy, 0xFFFFFF), "gemini happy arc is white");
-    const uint16_t gemini_spark = RecolorFacePixel(black, 34, 76, 240, gemini, PixelRect{}, PixelRect{});
+    const uint16_t gemini_spark = RecolorFacePixel(black, 22, 50, 240, gemini, PixelRect{}, PixelRect{});
     Expect(SameRgb(gemini_spark, 0xFFFFFF), "gemini sparkle is white");
 
     const uint16_t claude_center = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY, 240, claude,
@@ -220,8 +222,30 @@ int main() {
            "gemini listen keeps the waves");
     Expect(RecolorFacePixel(hand, 120, 180, 240, gemini, PixelRect{}, PixelRect{}) == hand,
            "gemini thinking keeps the hand");
-    Expect(RecolorFacePixel(glass, 40, 114, 240, gemini, PixelRect{}, PixelRect{}) == glass,
-           "gemini cool keeps the glasses");
+    uint16_t cool_src[240 * 240] = {};
+    uint16_t cool_dst[240 * 240] = {};
+    uint8_t cool_keep[240 * 240] = {};
+    int cool_stack[240 * 240] = {};
+    for (int y = 82; y <= 157; ++y) {
+        for (int x = 28; x <= 215; ++x) {
+            const bool frame = y <= 88 || y >= 151 || x <= 36 || (x >= 106 && x <= 134) || x >= 204;
+            if (frame) {
+                cool_src[y * 240 + x] = glass;
+            }
+        }
+    }
+    RecolorGemiFrame(cool_src, cool_dst, 240, 240, gemini, FaceMood::Open, true, true, cool_keep, cool_stack, 240 * 240);
+    bool cool_glass_kept = false;
+    for (int i = 0; i < 240 * 240; ++i) {
+        if (cool_dst[i] == glass) {
+            cool_glass_kept = true;
+            break;
+        }
+    }
+    Expect(cool_glass_kept, "gemini cool keeps the glasses");
+    Expect(cool_dst[120 * 240 + 31] == glass &&
+               cool_dst[70 * 240 + kGemiEyeLeftX] == Rgb888ToPanel565(FaceBackgroundRgb(70, 240, gemini)),
+           "gemini cool draws the design frames and clips the eyes to the lenses");
     Expect(FaceAccessoryPixel(wave, 24, 120) && !FaceAccessoryPixel(wave, 40, 120),
            "puppy eye whites stay inside the eye mask");
     Expect(FaceMoodFromEmotion("happy") == FaceMood::Happy, "happy emotion maps");
@@ -238,36 +262,36 @@ int main() {
     Expect(FaceMoodFromEmotion("angry") == FaceMood::Angry, "angry uses the angry lids");
     Expect(FaceMoodFromEmotion("embarrassed") == FaceMood::Shy, "embarrassed uses the shy lids");
     Expect(FaceMoodFromEmotion("confused") == FaceMood::Confused, "confused keeps one eye open");
-    const uint16_t gemini_sad_top = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY - 28, 240, gemini, PixelRect{},
+    const uint16_t gemini_sad_top = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY - 28, 240, gemini, PixelRect{},
                                                      PixelRect{}, FaceMood::Sad);
-    const uint16_t gemini_sad_low = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY + 12, 240, gemini, PixelRect{},
+    const uint16_t gemini_sad_low = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY + 20, 240, gemini, PixelRect{},
                                                      PixelRect{}, FaceMood::Sad);
-    const uint16_t gemini_shy_top = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY, 240, gemini, PixelRect{},
+    const uint16_t gemini_shy_top = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY, 240, gemini, PixelRect{},
                                                      PixelRect{}, FaceMood::Shy);
     Expect(gemini_sad_top == RecolorFacePixel(black, 8, kFaceEyeY - 28, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Sad),
            "gemini sad lid covers the top of the eye");
     Expect(gemini_sad_low != gemini_sad_top, "gemini sad eye stays visible below the lid");
     Expect(gemini_shy_top == RecolorFacePixel(black, 8, kFaceEyeY, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Shy),
            "gemini embarrassed eyes stay almost closed");
-    Expect(SadLidY(kFaceEyeLeftX - 24, kFaceEyeLeftX, true) > SadLidY(kFaceEyeLeftX + 24, kFaceEyeLeftX, true) &&
-               SadLidY(kFaceEyeRightX + 24, kFaceEyeRightX, false) > SadLidY(kFaceEyeRightX - 24, kFaceEyeRightX, false),
+    Expect(SadLidY(kGemiEyeLeftX - 24, kGemiEyeLeftX, true) > SadLidY(kGemiEyeLeftX + 24, kGemiEyeLeftX, true) &&
+               SadLidY(kGemiEyeRightX + 24, kGemiEyeRightX, false) > SadLidY(kGemiEyeRightX - 24, kGemiEyeRightX, false),
            "gemini sad lids droop toward the outer corners");
-    Expect(AngryLidY(kFaceEyeLeftX + 24, kFaceEyeLeftX, true) > AngryLidY(kFaceEyeLeftX - 24, kFaceEyeLeftX, true) &&
-               AngryLidY(kFaceEyeRightX - 24, kFaceEyeRightX, false) > AngryLidY(kFaceEyeRightX + 24, kFaceEyeRightX, false),
+    Expect(AngryLidY(kGemiEyeLeftX + 24, kGemiEyeLeftX, true) > AngryLidY(kGemiEyeLeftX - 24, kGemiEyeLeftX, true) &&
+               AngryLidY(kGemiEyeRightX - 24, kGemiEyeRightX, false) > AngryLidY(kGemiEyeRightX + 24, kGemiEyeRightX, false),
            "gemini angry lids drop toward the center");
-    const uint16_t gemini_confused_left = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY, 240, gemini, PixelRect{},
+    const uint16_t gemini_confused_left = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY, 240, gemini, PixelRect{},
                                                            PixelRect{}, FaceMood::Confused);
-    const uint16_t gemini_confused_right = RecolorFacePixel(black, kFaceEyeRightX, kFaceEyeY, 240, gemini, PixelRect{},
+    const uint16_t gemini_confused_right = RecolorFacePixel(black, kGemiEyeRightX, kGemiEyeY, 240, gemini, PixelRect{},
                                                             PixelRect{}, FaceMood::Confused);
     Expect(gemini_confused_left != gemini_confused_right, "gemini confused keeps the left eye open and the right lid down");
-    const uint16_t gemini_kiss_left = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY - 28, 240, gemini, PixelRect{},
+    const uint16_t gemini_kiss_left = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY - 16, 240, gemini, PixelRect{},
                                                        PixelRect{}, FaceMood::Kiss);
-    const uint16_t gemini_kiss_right_arc = RecolorFacePixel(black, kFaceEyeRightX, kFaceEyeY - 28, 240, gemini, PixelRect{},
+    const uint16_t gemini_kiss_right_arc = RecolorFacePixel(black, kGemiEyeRightX, kGemiEyeY - 40, 240, gemini, PixelRect{},
                                                             PixelRect{}, FaceMood::Kiss);
-    const uint16_t gemini_kiss_right_lid = RecolorFacePixel(black, kFaceEyeRightX, kFaceEyeY + 2, 240, gemini, PixelRect{},
+    const uint16_t gemini_kiss_right_lid = RecolorFacePixel(black, kGemiEyeRightX, kGemiEyeY - 16, 240, gemini, PixelRect{},
                                                             PixelRect{}, FaceMood::Kiss);
     Expect(SameRgb(gemini_kiss_left, 0xFFFFFF), "gemini kiss keeps the left happy arc");
-    Expect(gemini_kiss_right_arc == RecolorFacePixel(black, 8, kFaceEyeY - 28, 240, gemini, PixelRect{}, PixelRect{},
+    Expect(gemini_kiss_right_arc == RecolorFacePixel(black, 8, kFaceEyeY - 40, 240, gemini, PixelRect{}, PixelRect{},
                                                      FaceMood::Kiss),
            "gemini kiss closes the right eye");
     Expect(SameRgb(gemini_kiss_right_lid, 0xFFFFFF), "gemini kiss draws the right closed lid");
@@ -340,16 +364,54 @@ int main() {
                                                    true, true, false);
     Expect(SameRgb(grok_sad_bg, 0x000000) && SameRgb(grok_sad_eye, 0xFFFFFF),
            "grok other emotions keep puppy shapes on black");
-    const uint16_t gemini_sad_eye = RecolorFacePixel(white, 76, 120, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Open,
+    const uint16_t gemini_sad_eye = RecolorFacePixel(white, kGemiEyeLeftX, 120, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Open,
                                                      true, true, true, false);
     const uint16_t gemini_sad_bg = RecolorFacePixel(navy, 8, 180, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Open,
                                                     true, true, true, false);
-    const uint16_t gemini_sad_rim = RecolorFacePixel(white, 40, 120, 240, gemini, PixelRect{}, PixelRect{});
-    const uint16_t gemini_rim_bg = Rgb888ToPanel565(FaceBackgroundRgb(120, 240, gemini));
+    const uint16_t gemini_sad_rim = RecolorFacePixel(white, kGemiEyeLeftX, 50, 240, gemini, PixelRect{}, PixelRect{});
+    const uint16_t gemini_rim_bg = Rgb888ToPanel565(FaceBackgroundRgb(50, 240, gemini));
     Expect(SameRgb(gemini_sad_eye, 0x12062E), "gemini sad keeps anime eyes");
     Expect(gemini_sad_bg != gemini_sad_eye && !SameRgb(gemini_sad_bg, 0x0C102C),
            "gemini sad keeps the gradient behind the anime eyes");
     Expect(gemini_sad_rim == gemini_rim_bg, "gemini hides the puppy eye rim");
+    uint16_t confused_src[240 * 240] = {};
+    uint16_t confused_dst[240 * 240] = {};
+    uint8_t confused_keep[240 * 240] = {};
+    int confused_stack[240 * 240] = {};
+    const uint16_t mark = Rgb888ToPanel565(0xFFFFFF);
+    for (int y = 53; y <= 67; ++y) {
+        for (int x = 77; x <= 85; ++x) {
+            confused_src[y * 240 + x] = mark;
+        }
+        for (int x = 153; x <= 163; ++x) {
+            confused_src[y * 240 + x] = mark;
+        }
+    }
+    for (int y = 70; y <= 148; ++y) {
+        for (int x = 34; x <= 105; ++x) {
+            confused_src[y * 240 + x] = mark;
+        }
+    }
+    RecolorGemiFrame(confused_src, confused_dst, 240, 240, gemini, FaceMood::Confused, true, true, confused_keep,
+                     confused_stack, 240 * 240);
+    Expect(SameRgb(confused_dst[58 * 240 + 80], 0xFFFFFF) && SameRgb(confused_dst[58 * 240 + 158], 0xFFFFFF),
+           "gemini confused keeps the small question marks");
+    uint16_t tear_src[240 * 240] = {};
+    uint16_t tear_dst[240 * 240] = {};
+    uint8_t tear_keep[240 * 240] = {};
+    int tear_stack[240 * 240] = {};
+    const uint16_t tear = Rgb888ToPanel565(0x3DBFFF);
+    for (int y = 100; y <= 155; ++y) {
+        for (int x = 40; x <= 52; ++x) {
+            tear_src[y * 240 + x] = tear;
+        }
+        for (int x = 188; x <= 200; ++x) {
+            tear_src[y * 240 + x] = tear;
+        }
+    }
+    RecolorGemiFrame(tear_src, tear_dst, 240, 240, gemini, FaceMood::Sad, true, true, tear_keep, tear_stack, 240 * 240);
+    Expect(tear_dst[120 * 240 + 46] == tear && tear_dst[120 * 240 + 194] == tear,
+           "gemini crying keeps the tears and does not treat them as glasses");
     Expect(RecolorFacePixel(photo_dark, left_origin_x + opaque_x, glyph_origin_y + opaque_y, 240, grok, full,
                             PixelRect{}) == photo_dark,
            "grok preview keeps photo pixel");

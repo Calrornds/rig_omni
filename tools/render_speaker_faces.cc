@@ -56,17 +56,30 @@ int main(int argc, char** argv) {
             }
         }
     }
-    const bool left_open = EyeOpenFromBrightCount(left_bright);
-    const bool right_open = EyeOpenFromBrightCount(right_bright);
-    std::vector<uint8_t> out(240 * 240 * 3);
-    for (int y = 0; y < 240; ++y) {
-        for (int x = 0; x < 240; ++x) {
-            const int i = y * 240 + x;
-            const uint16_t painted =
-                RecolorFacePixel(panel[i], x, y, 240, face, PixelRect{}, PixelRect{}, mood, left_open, right_open, grok_logo,
-                                 follow_eaf, grok_happy);
-            PanelToRgb(painted, &out[i * 3], &out[i * 3 + 1], &out[i * 3 + 2]);
+    bool left_open = EyeOpenFromBrightCount(left_bright);
+    bool right_open = EyeOpenFromBrightCount(right_bright);
+    if (mood == FaceMood::Happy || mood == FaceMood::Kiss) {
+        left_open = true;
+        right_open = true;
+    }
+    std::vector<uint16_t> painted(240 * 240);
+    if (face.eyes == EyeStyle::Anime) {
+        std::vector<uint8_t> keep(240 * 240);
+        std::vector<int> stack(240 * 240);
+        RecolorGemiFrame(panel.data(), painted.data(), 240, 240, face, mood, left_open, right_open, keep.data(),
+                         stack.data(), static_cast<int>(stack.size()));
+    } else {
+        for (int y = 0; y < 240; ++y) {
+            for (int x = 0; x < 240; ++x) {
+                const int i = y * 240 + x;
+                painted[i] = RecolorFacePixel(panel[i], x, y, 240, face, PixelRect{}, PixelRect{}, mood, left_open,
+                                              right_open, grok_logo, follow_eaf, grok_happy);
+            }
         }
+    }
+    std::vector<uint8_t> out(240 * 240 * 3);
+    for (int i = 0; i < 240 * 240; ++i) {
+        PanelToRgb(painted[i], &out[i * 3], &out[i * 3 + 1], &out[i * 3 + 2]);
     }
     std::ofstream dest(argv[4], std::ios::binary);
     dest.write(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
