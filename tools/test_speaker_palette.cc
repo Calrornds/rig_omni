@@ -739,6 +739,140 @@ int main() {
     Expect(FaceWhileSession(true, grok).active && FaceWhileSession(true, grok).eyes == EyeStyle::GrokLogo,
            "open grok session keeps the logo face");
 
+    uint16_t dirty_src[240 * 240] = {};
+    uint16_t dirty_dst[240 * 240] = {};
+    uint8_t dirty_keep[240 * 240] = {};
+    int dirty_stack[240 * 240] = {};
+    const uint16_t puppy_white = Rgb888ToPanel565(0xFFFFFF);
+    const uint16_t puppy_navy = Rgb888ToPanel565(0x10284A);
+    const uint16_t dirty_red = Rgb888ToPanel565(0x9C3041);
+    for (int y = 90; y <= 150; ++y) {
+        for (int x = 34; x <= 105; ++x) {
+            dirty_src[y * 240 + x] = puppy_white;
+        }
+        for (int x = 132; x <= 204; ++x) {
+            dirty_src[y * 240 + x] = puppy_white;
+        }
+    }
+    dirty_src[100 * 240 + 76] = dirty_red;
+    dirty_src[104 * 240 + 164] = dirty_red;
+    RecolorBotFrame(dirty_src, dirty_dst, 240, 240, nemo, FaceMood::Open, true, true, "loving", dirty_keep, dirty_stack,
+                    240 * 240);
+    Expect(dirty_dst[100 * 240 + 76] != dirty_red && dirty_dst[104 * 240 + 164] != dirty_red,
+           "nemo loving clears leftover red specks inside the pills");
+    Expect(SameRgb(dirty_dst[kFaceEyeY * 240 + kFaceEyeLeftX], 0xF93043) ||
+               SameRgb(dirty_dst[(kFaceEyeY + 4) * 240 + kFaceEyeLeftX], 0xF93043),
+           "nemo loving still paints the hearts");
+
+    for (int i = 0; i < 240 * 240; ++i) {
+        dirty_src[i] = 0;
+        dirty_dst[i] = 0;
+        dirty_keep[i] = 0;
+    }
+    for (int y = 90; y <= 140; ++y) {
+        for (int x = 34; x <= 105; ++x) {
+            dirty_src[y * 240 + x] = puppy_white;
+        }
+        for (int x = 132; x <= 204; ++x) {
+            dirty_src[y * 240 + x] = puppy_white;
+        }
+    }
+    dirty_src[96 * 240 + 40] = puppy_navy;
+    dirty_src[170 * 240 + 70] = puppy_navy;
+    dirty_src[172 * 240 + 168] = puppy_navy;
+    RecolorBotFrame(dirty_src, dirty_dst, 240, 240, nemo, FaceMood::Sad, true, true, "crying", dirty_keep, dirty_stack,
+                    240 * 240);
+    Expect(dirty_dst[96 * 240 + 40] == Rgb888ToPanel565(FaceBackgroundRgb(96, 240, nemo)),
+           "nemo crying clears navy specks above the eyes");
+    Expect(dirty_dst[170 * 240 + 70] == Rgb888ToPanel565(FaceBackgroundRgb(170, 240, nemo)) &&
+               dirty_dst[172 * 240 + 168] == Rgb888ToPanel565(FaceBackgroundRgb(172, 240, nemo)),
+           "nemo crying clears leftover tear triangles");
+    const int cry_cy = kFaceEyeY + BotEyeDy(nemo, "crying");
+    Expect(SameRgb(dirty_dst[(cry_cy + 16) * 240 + kFaceEyeLeftX], 0x39BEFF),
+           "nemo crying still seats the tears on the pills");
+    const uint16_t falling_tear = Rgb888ToPanel565(0x206594);
+    dirty_dst[180 * 240 + 70] = falling_tear;
+    dirty_dst[181 * 240 + 70] = falling_tear;
+    dirty_dst[181 * 240 + 71] = falling_tear;
+    dirty_dst[220 * 240 + 62] = puppy_navy;
+    CleanBotFaceResiduals(dirty_dst, 240, 240, nemo, FaceMood::Sad, true, true, "crying", BotEyeDy(nemo, "crying"), true);
+    Expect(dirty_dst[180 * 240 + 70] == falling_tear && dirty_dst[181 * 240 + 71] == falling_tear,
+           "nemo crying keeps the falling tear drops");
+    Expect(dirty_dst[220 * 240 + 62] == Rgb888ToPanel565(FaceBackgroundRgb(220, 240, nemo)),
+           "nemo crying clears the dark triangles under the drops");
+
+    for (int i = 0; i < 240 * 240; ++i) {
+        dirty_src[i] = 0;
+        dirty_dst[i] = 0;
+        dirty_keep[i] = 0;
+    }
+    for (int y = 120; y <= 154; ++y) {
+        for (int x = 34; x <= 102; ++x) {
+            dirty_src[y * 240 + x] = puppy_white;
+        }
+        for (int x = 136; x <= 204; ++x) {
+            dirty_src[y * 240 + x] = puppy_white;
+        }
+    }
+    dirty_src[104 * 240 + 30] = puppy_navy;
+    dirty_src[103 * 240 + 206] = puppy_navy;
+    RecolorBotFrame(dirty_src, dirty_dst, 240, 240, nemo, FaceMood::Sleepy, true, true, "sleepy", dirty_keep, dirty_stack,
+                    240 * 240);
+    Expect(dirty_dst[104 * 240 + 30] == Rgb888ToPanel565(FaceBackgroundRgb(104, 240, nemo)) &&
+               dirty_dst[103 * 240 + 206] == Rgb888ToPanel565(FaceBackgroundRgb(103, 240, nemo)),
+           "nemo sleepy clears floating side specks");
+
+    for (int i = 0; i < 240 * 240; ++i) {
+        dirty_src[i] = 0;
+        dirty_dst[i] = 0;
+        dirty_keep[i] = 0;
+    }
+    for (int y = 90; y <= 151; ++y) {
+        for (int x = 34; x <= 105; ++x) {
+            dirty_src[y * 240 + x] = puppy_white;
+        }
+        for (int x = 132; x <= 204; ++x) {
+            dirty_src[y * 240 + x] = puppy_white;
+        }
+    }
+    RecolorGrokFrame(dirty_src, dirty_dst, 240, 240, grok, true, true, "sad", dirty_keep, dirty_stack, 240 * 240);
+    bool smooth_lid = true;
+    for (int x = 40; x < 104; ++x) {
+        int left_step = GrokSadLidY(x + 1, 76, true, 120) - GrokSadLidY(x, 76, true, 120);
+        int right_step = GrokSadLidY(x + 1 + 88, 164, false, 120) - GrokSadLidY(x + 88, 164, false, 120);
+        if (left_step < 0) {
+            left_step = -left_step;
+        }
+        if (right_step < 0) {
+            right_step = -right_step;
+        }
+        if (left_step > 1 || right_step > 1) {
+            smooth_lid = false;
+        }
+    }
+    Expect(smooth_lid, "grok sad eyelid cut stays continuous");
+    Expect(GrokSadLidY(40, 76, true, 120) > GrokSadLidY(100, 76, true, 120) &&
+               GrokSadLidY(200, 164, false, 120) > GrokSadLidY(140, 164, false, 120),
+           "grok sad lids droop toward the outer corners");
+    Expect(GrokSadLidY(40, 76, true, 120) == BotSadLidY(40, 76, true, 120) &&
+               GrokSadLidY(100, 76, true, 120) == BotSadLidY(100, 76, true, 120) &&
+               GrokSadLidY(200, 164, false, 120) == BotSadLidY(200, 164, false, 120),
+           "grok sad lids use the Original sad angle");
+    Expect(GrokAngryLidY(40, 76, true, 120) < GrokAngryLidY(100, 76, true, 120) &&
+               GrokAngryLidY(200, 164, false, 120) < GrokAngryLidY(140, 164, false, 120),
+           "grok angry lids drop toward the center");
+    Expect(GrokAngryLidY(40, 76, true, 120) == BotAngryLidY(40, 76, true, 120) &&
+               GrokAngryLidY(100, 76, true, 120) == BotAngryLidY(100, 76, true, 120) &&
+               GrokAngryLidY(200, 164, false, 120) == BotAngryLidY(200, 164, false, 120),
+           "grok angry lids use the Original angry angle");
+    int logo_pixels = 0;
+    for (int i = 0; i < 240 * 240; ++i) {
+        if (PanelPixelLuma(dirty_dst[i]) >= 280) {
+            logo_pixels += 1;
+        }
+    }
+    Expect(logo_pixels > 200, "grok sad still paints the cut logo eyes");
+
     if (g_failures != 0) {
         std::printf("failures %d\n", g_failures);
         return 1;
