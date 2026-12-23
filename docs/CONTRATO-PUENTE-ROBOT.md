@@ -39,13 +39,13 @@ Valores de `speaker`, exactos, en minúsculas: `grok`, `gemini`, `claude`, `bot`
 
 Ningún otro campo forma parte del contrato. El puente no manda los hex de las paletas fijas. Solo manda `accent` cuando `speaker` es `bot`. El firmware aplica estas paletas en los ojos y la cara de EmoteDisplay sobre el GC9A01. Los colores se distinguen entre sí.
 
-- `grok`: única cara negra `#000000` en todas las emociones. En `neutral`, `listen` y `thinking` dibuja dos glyphs blancos del logo de Grok. En el resto de emociones conserva la forma estándar del Puppy en blanco.
-- `gemini`: degradado vertical `#3B1278` → `#D92B8A` y ojos anime.
-- `claude`: fondo terracota `#D97757` y ojos blancos en asterisco.
-- `bot`: fondo sólido del `accent` y ojos blancos `#FFFFFF`.
-- `nemo`: fondo turquesa `#12BFA8` y ojos blancos `#FFFFFF`.
-- `chief`: fondo azul `#2B72F6` y ojos blancos `#FFFFFF`.
-- `linxis-jr` y `junior`: fondo naranja `#F59B1A` y ojos blancos `#FFFFFF`.
+- `grok`: única cara negra `#000000`. En `neutral` dibuja dos glyphs blancos del logo de Grok. El feliz queda pendiente del diseño aprobado; hasta entonces conserva la forma feliz del Puppy en blanco sobre negro. El resto de emociones son las del Puppy original sobre fondo negro.
+- `gemini`: degradado vertical `#3B1278` → `#D92B8A`. Lleva todas las emociones: ojos anime en neutral, feliz y sueño, y la forma del Puppy en el resto.
+- `nemo`: fondo turquesa `#12BFA8` y ojos blancos `#FFFFFF`. Lleva todas las emociones del Puppy.
+- `claude`: fondo terracota `#D97757` y ojos blancos en asterisco. Solo `listen`, `thinking` y `neutral`.
+- `chief`: fondo azul `#2B72F6` y ojos blancos `#FFFFFF`. Solo `listen`, `thinking` y `neutral`.
+- `linxis-jr` y `junior`: fondo naranja `#F59B1A` y ojos blancos `#FFFFFF`. Solo `listen`, `thinking` y `neutral`.
+- `bot`: fondo sólido del `accent` y ojos blancos `#FFFFFF`. Solo `listen`, `thinking` y `neutral`.
 
 El robot no tiene LEDs RGB. El láser solo prende y apaga. Ni el láser ni un LED se usan para este color.
 

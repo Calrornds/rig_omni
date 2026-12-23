@@ -28,8 +28,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "bad speaker\n");
         return 1;
     }
-    const FaceMood mood = FaceMoodFromEmotion(argv[3]);
-    const bool grok_logo = GrokShowsLogoEyes(argv[3]) && std::string(argv[5]) != "0";
+    const char* shown = EmotionForSpeaker(face, argv[3]);
+    const FaceMood mood = FaceMoodFromEmotion(shown);
+    const bool grok_logo = face.emotions == EmotionScope::Grok && GrokShowsLogoEyes(shown) && std::string(argv[5]) != "0";
+    const bool follow_eaf = face.eyes == EyeStyle::Anime && GeminiFollowsEaf(shown);
     std::ifstream in(argv[1], std::ios::binary);
     std::vector<uint8_t> rgb(240 * 240 * 3);
     in.read(reinterpret_cast<char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
@@ -60,7 +62,8 @@ int main(int argc, char** argv) {
         for (int x = 0; x < 240; ++x) {
             const int i = y * 240 + x;
             const uint16_t painted =
-                RecolorFacePixel(panel[i], x, y, 240, face, PixelRect{}, PixelRect{}, mood, left_open, right_open, grok_logo);
+                RecolorFacePixel(panel[i], x, y, 240, face, PixelRect{}, PixelRect{}, mood, left_open, right_open, grok_logo,
+                                 follow_eaf);
             PanelToRgb(painted, &out[i * 3], &out[i * 3 + 1], &out[i * 3 + 2]);
         }
     }

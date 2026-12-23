@@ -199,19 +199,25 @@ int main() {
     Expect(SameRgb(claude_center, 0xFFFFFF), "claude starburst center");
     Expect(SameRgb(claude_ray, 0xFFFFFF), "claude starburst ray");
     Expect(SameRgb(claude_gap, 0xD97757), "claude gap stays terracotta");
-    const uint16_t claude_happy = RecolorFacePixel(black, kFaceEyeRightX, kFaceEyeY - 29, 240, claude,
-                                                   PixelRect{}, PixelRect{}, FaceMood::Happy);
-    Expect(SameRgb(claude_happy, 0xFFFFFF), "claude happy arc is white");
+    Expect(claude.emotions == EmotionScope::Query && chief.emotions == EmotionScope::Query &&
+               junior.emotions == EmotionScope::Query && bot.emotions == EmotionScope::Query,
+           "claude chief junior and bot stay on query emotions");
+    Expect(gemini.emotions == EmotionScope::Full && nemo.emotions == EmotionScope::Full,
+           "gemini and nemo keep every emotion");
+    Expect(std::strcmp(EmotionForSpeaker(claude, "happy"), "neutral") == 0, "claude maps happy back to neutral");
+    Expect(std::strcmp(EmotionForSpeaker(nemo, "sad"), "sad") == 0, "nemo keeps sad");
+    Expect(GeminiFollowsEaf("sad") && GeminiFollowsEaf("listen") && !GeminiFollowsEaf("neutral") &&
+               !GeminiFollowsEaf("happy"),
+           "gemini follows the puppy eaf outside neutral happy and sleepy");
     Expect(FaceMoodFromEmotion("happy") == FaceMood::Happy, "happy emotion maps");
     Expect(FaceMoodFromEmotion("neutral") == FaceMood::Open, "neutral emotion maps");
     Expect(FaceMoodFromEmotion("sleepy") == FaceMood::Sleepy, "sleepy emotion maps");
 
-    Expect(GrokShowsLogoEyes("neutral") && GrokShowsLogoEyes("listen") && GrokShowsLogoEyes("thinking") &&
-               GrokShowsLogoEyes("speaking") && GrokShowsLogoEyes(nullptr) && GrokShowsLogoEyes(""),
-           "grok logo eyes in neutral and active states");
-    Expect(!GrokShowsLogoEyes("happy") && !GrokShowsLogoEyes("laughing") && !GrokShowsLogoEyes("winking") &&
-               !GrokShowsLogoEyes("surprised") && !GrokShowsLogoEyes("sleepy") && !GrokShowsLogoEyes("sad"),
-           "grok keeps standard eyes for other emotions");
+    Expect(GrokShowsLogoEyes("neutral") && GrokShowsLogoEyes(nullptr) && GrokShowsLogoEyes(""),
+           "grok logo eyes only in neutral");
+    Expect(!GrokShowsLogoEyes("listen") && !GrokShowsLogoEyes("thinking") && !GrokShowsLogoEyes("happy") &&
+               !GrokShowsLogoEyes("sad"),
+           "grok leaves non-neutral emotions off the logo");
 
     const int left_origin_x = kGrokEyeGlyphLeftX - kGrokEyeGlyphSize / 2;
     const int right_origin_x = kGrokEyeGlyphRightX - kGrokEyeGlyphSize / 2;
@@ -237,8 +243,21 @@ int main() {
                                                      true, true, false);
     const uint16_t grok_happy_bg = RecolorFacePixel(navy, 8, 180, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Happy,
                                                     true, true, false);
-    Expect(SameRgb(grok_happy_eye, 0xFFFFFF), "grok happy keeps the puppy eye shape in white");
-    Expect(SameRgb(grok_happy_bg, 0x000000), "grok happy face stays black");
+    Expect(SameRgb(grok_happy_eye, 0xFFFFFF), "grok happy keeps the puppy eye shape in white until the approved design");
+    Expect(SameRgb(grok_happy_bg, 0x000000), "grok happy face stays black until the approved design");
+    const uint16_t grok_sad_bg = RecolorFacePixel(navy, 8, 180, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Open, true,
+                                                  true, false);
+    const uint16_t grok_sad_eye = RecolorFacePixel(white, 76, 120, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Open,
+                                                   true, true, false);
+    Expect(SameRgb(grok_sad_bg, 0x000000) && SameRgb(grok_sad_eye, 0xFFFFFF),
+           "grok other emotions keep puppy shapes on black");
+    const uint16_t gemini_sad_eye = RecolorFacePixel(white, 76, 120, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Open,
+                                                     true, true, true, true);
+    const uint16_t gemini_sad_bg = RecolorFacePixel(navy, 8, 180, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Open,
+                                                    true, true, true, true);
+    Expect(SameRgb(gemini_sad_eye, 0xFFFFFF), "gemini sad keeps the puppy eye shape");
+    Expect(gemini_sad_bg != gemini_sad_eye && !SameRgb(gemini_sad_bg, 0x0C102C),
+           "gemini sad keeps the gradient behind the puppy eyes");
     Expect(RecolorFacePixel(photo_dark, left_origin_x + opaque_x, glyph_origin_y + opaque_y, 240, grok, full,
                             PixelRect{}) == photo_dark,
            "grok preview keeps photo pixel");

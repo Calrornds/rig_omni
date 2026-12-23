@@ -76,6 +76,8 @@ static SpeakerFace s_speaker_faces[2] = {};
 static std::atomic<int> s_speaker_face_published{0};
 static std::atomic<int> s_face_mood{static_cast<int>(FaceMood::Open)};
 static std::atomic<int> s_grok_logo{1};
+static std::atomic<int> s_follow_eaf{0};
+static char s_requested_emotion[24] = "neutral";
 static std::atomic<int> s_left_eye_open{1};
 static std::atomic<int> s_right_eye_open{1};
 static int s_left_eye_bright = 8;
@@ -139,6 +141,14 @@ static void PublishGrokLogo(bool show) {
     s_grok_logo.store(show ? 1 : 0, std::memory_order_release);
 }
 
+static bool LoadFollowEaf() {
+    return s_follow_eaf.load(std::memory_order_acquire) != 0;
+}
+
+static void PublishFollowEaf(bool follow) {
+    s_follow_eaf.store(follow ? 1 : 0, std::memory_order_release);
+}
+
 static void SampleEyeOpenness(uint16_t src, int x, int y) {
     if (PanelPixelLuma(src) < 280) {
         return;
@@ -173,6 +183,7 @@ static void RecolorFlush(uint16_t* pixels, int width, int rows, int x_start, int
     const bool left_open = s_left_eye_open.load(std::memory_order_acquire) != 0;
     const bool right_open = s_right_eye_open.load(std::memory_order_acquire) != 0;
     const bool grok_logo = LoadGrokLogo();
+    const bool follow_eaf = LoadFollowEaf();
     for (int row = 0; row < rows; ++row) {
         uint16_t* line = pixels + static_cast<size_t>(row) * static_cast<size_t>(width);
         const int y = y_start + row;
@@ -180,7 +191,7 @@ static void RecolorFlush(uint16_t* pixels, int width, int rows, int x_start, int
             const uint16_t src = line[col];
             SampleEyeOpenness(src, x_start + col, y);
             line[col] = RecolorFacePixel(src, x_start + col, y, s_panel_height, face, preview, camera, mood,
-                                         left_open, right_open, grok_logo);
+                                         left_open, right_open, grok_logo, follow_eaf);
         }
     }
 }
@@ -331,10 +342,17 @@ EmoteDisplay::~EmoteDisplay()
 void EmoteDisplay::SetEmotion(const char* const emotion)
 {
     ESP_LOGI(TAG, "SetEmotion: %s", emotion);
-    PublishFaceMood(FaceMoodFromEmotion(emotion));
-    PublishGrokLogo(GrokShowsLogoEyes(emotion));
-    if (emote_handle_ && emotion && strlen(emotion) > 0) {
-        emote_set_anim_emoji(emote_handle_, emotion);
+    if (emotion && emotion[0] != '\0') {
+        std::strncpy(s_requested_emotion, emotion, sizeof(s_requested_emotion) - 1);
+        s_requested_emotion[sizeof(s_requested_emotion) - 1] = '\0';
+    }
+    const SpeakerFace face = LoadSpeakerFace();
+    const char* shown = EmotionForSpeaker(face, s_requested_emotion);
+    PublishFaceMood(FaceMoodFromEmotion(shown));
+    PublishGrokLogo(face.emotions == EmotionScope::Grok && GrokShowsLogoEyes(shown));
+    PublishFollowEaf(face.eyes == EyeStyle::Anime && GeminiFollowsEaf(shown));
+    if (emote_handle_ && shown && strlen(shown) > 0) {
+        emote_set_anim_emoji(emote_handle_, shown);
     }
 }
 
@@ -500,6 +518,7 @@ void EmoteDisplay::SetSpeakerFace(const SpeakerFace& face)
 {
 #if CONFIG_BOARD_TYPE_PUPPY
     PublishSpeakerFace(face);
+    SetEmotion(s_requested_emotion);
     RefreshAll();
 #else
     (void)face;

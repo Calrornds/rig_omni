@@ -25,7 +25,7 @@ void Expect(bool condition, const char* name) {
 
 bool SameFace(const SpeakerFace& a, const SpeakerFace& b) {
     return a.background == b.background && a.foreground == b.foreground && a.background_to == b.background_to &&
-           a.gradient == b.gradient && a.active == b.active && a.eyes == b.eyes;
+           a.gradient == b.gradient && a.active == b.active && a.eyes == b.eyes && a.emotions == b.emotions;
 }
 
 SpeakerFace Sentinel() {

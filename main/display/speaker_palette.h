@@ -18,6 +18,12 @@ enum class FaceMood : uint8_t {
     Sleepy = 2,
 };
 
+enum class EmotionScope : uint8_t {
+    Full = 0,
+    Query = 1,
+    Grok = 2,
+};
+
 struct SpeakerFace {
     uint32_t background = 0;
     uint32_t foreground = 0;
@@ -25,6 +31,7 @@ struct SpeakerFace {
     bool gradient = false;
     bool active = false;
     EyeStyle eyes = EyeStyle::Standard;
+    EmotionScope emotions = EmotionScope::Full;
 };
 
 inline SpeakerFace FaceWhileSession(bool open, const SpeakerFace& current) {
@@ -70,6 +77,7 @@ inline bool ParseSpeakerMessage(const char* speaker, const char* accent, Speaker
         face.background = 0x000000;
         face.foreground = 0xFFFFFF;
         face.eyes = EyeStyle::GrokLogo;
+        face.emotions = EmotionScope::Grok;
     } else if (std::strcmp(speaker, "gemini") == 0) {
         face.background = 0x3B1278;
         face.background_to = 0xD92B8A;
@@ -79,12 +87,15 @@ inline bool ParseSpeakerMessage(const char* speaker, const char* accent, Speaker
     } else if (std::strcmp(speaker, "claude") == 0) {
         face.background = 0xD97757;
         face.eyes = EyeStyle::Starburst;
+        face.emotions = EmotionScope::Query;
     } else if (std::strcmp(speaker, "nemo") == 0) {
         face.background = 0x12BFA8;
     } else if (std::strcmp(speaker, "chief") == 0) {
         face.background = 0x2B72F6;
+        face.emotions = EmotionScope::Query;
     } else if (std::strcmp(speaker, "linxis-jr") == 0 || std::strcmp(speaker, "junior") == 0) {
         face.background = 0xF59B1A;
+        face.emotions = EmotionScope::Query;
     } else if (std::strcmp(speaker, "bot") == 0) {
         uint32_t color = 0;
         if (!ParseAccentColor(accent, &color)) {
@@ -92,6 +103,7 @@ inline bool ParseSpeakerMessage(const char* speaker, const char* accent, Speaker
         }
         face.background = color;
         face.foreground = 0xFFFFFF;
+        face.emotions = EmotionScope::Query;
     } else {
         return false;
     }
@@ -99,12 +111,26 @@ inline bool ParseSpeakerMessage(const char* speaker, const char* accent, Speaker
     return true;
 }
 
-inline bool GrokShowsLogoEyes(const char* emotion) {
+inline bool EmotionIsQuery(const char* emotion) {
     if (emotion == nullptr || emotion[0] == '\0') {
         return true;
     }
     return std::strcmp(emotion, "neutral") == 0 || std::strcmp(emotion, "listen") == 0 ||
            std::strcmp(emotion, "thinking") == 0 || std::strcmp(emotion, "speaking") == 0;
+}
+
+inline const char* EmotionForSpeaker(const SpeakerFace& face, const char* emotion) {
+    if (face.emotions == EmotionScope::Query && !EmotionIsQuery(emotion)) {
+        return "neutral";
+    }
+    return emotion == nullptr || emotion[0] == '\0' ? "neutral" : emotion;
+}
+
+inline bool GrokShowsLogoEyes(const char* emotion) {
+    if (emotion == nullptr || emotion[0] == '\0') {
+        return true;
+    }
+    return std::strcmp(emotion, "neutral") == 0;
 }
 
 inline FaceMood FaceMoodFromEmotion(const char* emotion) {
@@ -120,6 +146,16 @@ inline FaceMood FaceMoodFromEmotion(const char* emotion) {
         return FaceMood::Sleepy;
     }
     return FaceMood::Open;
+}
+
+inline bool GeminiFollowsEaf(const char* emotion) {
+    if (emotion == nullptr || emotion[0] == '\0') {
+        return false;
+    }
+    if (EmotionIsQuery(emotion)) {
+        return std::strcmp(emotion, "neutral") != 0;
+    }
+    return FaceMoodFromEmotion(emotion) == FaceMood::Open;
 }
 
 inline int MixChannel(int from, int to, int t, int denom) {
@@ -371,7 +407,7 @@ inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, b
     for (int i = 0; i < 2; ++i) {
         const int cx = centers[i];
         const int cy = kFaceEyeY;
-        if (mood == FaceMood::Happy) {
+        if (mood == FaceMood::Happy && face.eyes != EyeStyle::Starburst) {
             if (HappyArcAt(x, y, cx, cy)) {
                 *rgb = 0xFFFFFF;
                 return true;
@@ -390,7 +426,7 @@ inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, b
                 return true;
             }
         } else if (face.eyes == EyeStyle::Starburst) {
-            if (StarburstOpenEyeRgb(x, y, cx, cy, mood == FaceMood::Sleepy, rgb)) {
+            if (StarburstOpenEyeRgb(x, y, cx, cy, false, rgb)) {
                 return true;
             }
         }
@@ -442,7 +478,7 @@ inline uint16_t PaintGrokLogoPixel(int x, int y) {
 inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const SpeakerFace& face,
                                  const PixelRect& preview, const PixelRect& camera,
                                  FaceMood mood = FaceMood::Open, bool left_open = true,
-                                 bool right_open = true, bool grok_logo = true) {
+                                 bool right_open = true, bool grok_logo = true, bool follow_eaf = false) {
     if (RectContains(preview, x, y) || RectContains(camera, x, y)) {
         return src;
     }
@@ -456,8 +492,10 @@ inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const S
         const bool bright = PanelPixelLuma(src) >= 280;
         return Rgb888ToPanel565(bright ? 0xFFFFFF : 0x000000);
     }
-    if (face.eyes == EyeStyle::Standard) {
-        return RecolorPixel(src, y, height, face);
+    if (face.eyes == EyeStyle::Standard || follow_eaf) {
+        SpeakerFace shaped = face;
+        shaped.eyes = EyeStyle::Standard;
+        return RecolorPixel(src, y, height, shaped);
     }
     uint32_t eye = 0;
     if (CustomEyeRgb(x, y, face, mood, left_open, right_open, &eye)) {
