@@ -32,6 +32,7 @@ int main(int argc, char** argv) {
     const FaceMood mood = FaceMoodFromEmotion(shown);
     const bool grok_logo = face.emotions == EmotionScope::Grok && GrokShowsLogoEyes(shown) && std::string(argv[5]) != "0";
     const bool grok_happy = face.emotions == EmotionScope::Grok && GrokShowsHappyEyes(shown);
+    const bool grok_wink = face.emotions == EmotionScope::Grok && GrokShowsWinkEyes(shown);
     const bool follow_eaf = face.eyes == EyeStyle::Anime && GeminiFollowsEaf(shown);
     std::ifstream in(argv[1], std::ios::binary);
     std::vector<uint8_t> rgb(240 * 240 * 3);
@@ -63,7 +64,7 @@ int main(int argc, char** argv) {
         right_open = true;
     }
     std::vector<uint16_t> painted(240 * 240);
-    if (face.eyes == EyeStyle::Anime) {
+    if (face.eyes == EyeStyle::Anime || face.eyes == EyeStyle::Starburst) {
         std::vector<uint8_t> keep(240 * 240);
         std::vector<int> stack(240 * 240);
         RecolorGemiFrame(panel.data(), painted.data(), 240, 240, face, mood, left_open, right_open, keep.data(),
@@ -73,7 +74,7 @@ int main(int argc, char** argv) {
             for (int x = 0; x < 240; ++x) {
                 const int i = y * 240 + x;
                 painted[i] = RecolorFacePixel(panel[i], x, y, 240, face, PixelRect{}, PixelRect{}, mood, left_open,
-                                              right_open, grok_logo, follow_eaf, grok_happy);
+                                              right_open, grok_logo, follow_eaf, grok_happy, nullptr, false, grok_wink);
             }
         }
     }

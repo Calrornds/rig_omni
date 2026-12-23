@@ -93,6 +93,7 @@ static std::atomic<int> s_speaker_face_published{0};
 static std::atomic<int> s_face_mood{static_cast<int>(FaceMood::Open)};
 static std::atomic<int> s_grok_logo{1};
 static std::atomic<int> s_grok_happy{0};
+static std::atomic<int> s_grok_wink{0};
 static std::atomic<int> s_follow_eaf{0};
 static char s_requested_emotion[24] = "neutral";
 static std::atomic<int> s_left_eye_open{1};
@@ -176,6 +177,14 @@ static void PublishGrokHappy(bool show) {
     s_grok_happy.store(show ? 1 : 0, std::memory_order_release);
 }
 
+static bool LoadGrokWink() {
+    return s_grok_wink.load(std::memory_order_acquire) != 0;
+}
+
+static void PublishGrokWink(bool show) {
+    s_grok_wink.store(show ? 1 : 0, std::memory_order_release);
+}
+
 static bool LoadFollowEaf() {
     return s_follow_eaf.load(std::memory_order_acquire) != 0;
 }
@@ -208,18 +217,16 @@ static void RecolorFlush(uint16_t* pixels, int width, int rows, int x_start, int
     const bool right_open = s_right_eye_open.load(std::memory_order_acquire) != 0;
     const bool grok_logo = LoadGrokLogo();
     const bool grok_happy = LoadGrokHappy();
+    const bool grok_wink = LoadGrokWink();
     const bool follow_eaf = LoadFollowEaf();
     for (int row = 0; row < rows; ++row) {
         uint16_t* line = pixels + static_cast<size_t>(row) * static_cast<size_t>(width);
         const int y = y_start + row;
         for (int col = 0; col < width; ++col) {
             const uint16_t src = line[col];
-            const uint8_t* keep = nullptr;
-            if (face.eyes == EyeStyle::Anime && s_gemi_keep != nullptr && s_panel_width == 240) {
-                keep = s_gemi_keep;
-            }
             line[col] = RecolorFacePixel(src, x_start + col, y, s_panel_height, face, preview, camera, mood,
-                                         left_open, right_open, grok_logo, follow_eaf, grok_happy, keep);
+                                         left_open, right_open, grok_logo, follow_eaf, grok_happy, nullptr, false,
+                                         grok_wink);
         }
     }
 }
@@ -286,8 +293,9 @@ static void DrawEyeHold(esp_lcd_panel_handle_t panel) {
     }
     DecideEyeOpenness();
     const SpeakerFace held_face = LoadSpeakerFace();
-    if (held_face.eyes == EyeStyle::Anime && s_gemi_frame != nullptr && s_gemi_painted != nullptr && s_gemi_keep != nullptr &&
-        s_gemi_stack != nullptr && s_panel_width == 240 && s_eye_hold_width == 240) {
+    if ((held_face.eyes == EyeStyle::Anime || held_face.eyes == EyeStyle::Starburst) && s_gemi_frame != nullptr &&
+        s_gemi_painted != nullptr && s_gemi_keep != nullptr && s_gemi_stack != nullptr && s_panel_width == 240 &&
+        s_eye_hold_width == 240) {
         const int height = s_panel_height;
         for (int i = 0; i < 240 * height; ++i) {
             s_gemi_frame[i] = 0;
@@ -598,6 +606,7 @@ void EmoteDisplay::SetEmotion(const char* const emotion)
     PublishFaceMood(FaceMoodFromEmotion(shown));
     PublishGrokLogo(face.emotions == EmotionScope::Grok && GrokShowsLogoEyes(shown));
     PublishGrokHappy(face.emotions == EmotionScope::Grok && GrokShowsHappyEyes(shown));
+    PublishGrokWink(face.emotions == EmotionScope::Grok && GrokShowsWinkEyes(shown));
     PublishFollowEaf(face.eyes == EyeStyle::Anime && GeminiFollowsEaf(shown));
     if (emote_handle_ && shown && strlen(shown) > 0) {
         emote_set_anim_emoji(emote_handle_, shown);

@@ -140,7 +140,16 @@ inline bool GrokShowsLogoEyes(const char* emotion) {
 }
 
 inline bool GrokShowsHappyEyes(const char* emotion) {
-    return emotion != nullptr && std::strcmp(emotion, "happy") == 0;
+    if (emotion == nullptr) {
+        return false;
+    }
+    return std::strcmp(emotion, "happy") == 0 || std::strcmp(emotion, "laughing") == 0 ||
+           std::strcmp(emotion, "confident") == 0 || std::strcmp(emotion, "delicious") == 0 ||
+           std::strcmp(emotion, "kiss") == 0 || std::strcmp(emotion, "relaxed") == 0;
+}
+
+inline bool GrokShowsWinkEyes(const char* emotion) {
+    return emotion != nullptr && std::strcmp(emotion, "winking") == 0;
 }
 
 inline FaceMood FaceMoodFromEmotion(const char* emotion) {
@@ -408,6 +417,8 @@ inline void MarkGemiWhiteAccessories(const uint16_t* frame, int width, int heigh
             }
             int stack_n = 0;
             int pixels = 0;
+            int bright = 0;
+            int outside = 0;
             int min_x = x;
             int max_x = x;
             int min_y = y;
@@ -420,6 +431,12 @@ inline void MarkGemiWhiteAccessories(const uint16_t* frame, int width, int heigh
                 const int cx = at % width;
                 const int cy = at / width;
                 pixels += 1;
+                if (PanelPixelLuma(frame[at]) >= 650) {
+                    bright += 1;
+                }
+                if (!PuppyEyeRegionContains(cx, cy)) {
+                    outside += 1;
+                }
                 if (cx < min_x) {
                     min_x = cx;
                 }
@@ -448,7 +465,13 @@ inline void MarkGemiWhiteAccessories(const uint16_t* frame, int width, int heigh
             }
             const int box_w = max_x - min_x + 1;
             const int box_h = max_y - min_y + 1;
-            const bool accessory = !overflow && pixels <= 400 && box_w <= 40 && box_h <= 42 && min_y < 72;
+            const bool small_mark = pixels <= 400 && box_w <= 40 && box_h <= 42 && min_y < 72;
+            const bool eye_body = box_w >= 50 && box_h >= 50;
+            const bool mouth = max_y > kPuppyEyeY1 && pixels >= 24 && !eye_body;
+            const bool tiny = pixels < 8;
+            const bool faint = bright == 0;
+            const bool pupil = outside == 0 && !mouth;
+            const bool accessory = !overflow && !eye_body && !tiny && !faint && (small_mark || mouth || !pupil);
             for (int i = 0; i < count; ++i) {
                 if (keep[i] == 2) {
                     keep[i] = accessory ? 1 : 3;
@@ -647,7 +670,7 @@ inline bool SparkleAt(int x, int y, int cx, int cy) {
 
 inline bool HappyArcAt(int x, int y, int cx, int cy) {
     const int dx = x - cx;
-    const int dy = y - (cy + 28);
+    const int dy = y - (cy + 17);
     const int outer = dx * dx * 46 * 46 + dy * dy * 52 * 52;
     const int inner = dx * dx * 26 * 26 + dy * dy * 32 * 32;
     if (outer > 52 * 52 * 46 * 46 || inner < 32 * 32 * 26 * 26) {
@@ -662,7 +685,7 @@ inline bool ClosedLidAt(int x, int y, int cx, int cy) {
 
 inline bool SleepyLidAt(int x, int y, int cx, int cy) {
     const int dx = x - cx;
-    const int dy = y - (cy - 38);
+    const int dy = y - (cy - 26);
     const int r2 = dx * dx + dy * dy;
     if (r2 < 28 * 28 || r2 > 42 * 42) {
         return false;
@@ -869,6 +892,40 @@ inline uint16_t PaintGrokLogoPixel(int x, int y) {
     return PaintGrokGlyphPixel(x, y, kGrokEyeGlyphAlpha);
 }
 
+inline uint8_t GrokGlyphAlphaSide(int x, int y, bool left, const uint8_t* alpha) {
+    const int cx = left ? kGrokEyeGlyphLeftX : kGrokEyeGlyphRightX;
+    return GrokGlyphAlphaAt(x, y, cx, kGrokEyeGlyphY, alpha);
+}
+
+inline uint16_t PaintGrokGlyphSide(int x, int y, bool left, const uint8_t* alpha) {
+    const uint8_t level = GrokGlyphAlphaSide(x, y, left, alpha);
+    if (level == 0) {
+        return Rgb888ToPanel565(0x000000);
+    }
+    const uint32_t gray = level;
+    return Rgb888ToPanel565((gray << 16) | (gray << 8) | gray);
+}
+
+inline bool GrokHappyGlyphCovers(int x, int y) {
+    return GrokGlyphAlphaAt(x, y, kGrokEyeGlyphLeftX, kGrokEyeGlyphY, kGrokEyeHappyGlyphAlpha) != 0 ||
+           GrokGlyphAlphaAt(x, y, kGrokEyeGlyphRightX, kGrokEyeGlyphY, kGrokEyeHappyGlyphAlpha) != 0;
+}
+
+inline bool CoolLensStripe(uint16_t src) {
+    return FacePixelEyeTone(src) && PanelPixelLuma(src) >= 280 && PanelPixelLuma(src) < 700;
+}
+
+inline uint16_t GrokPuppyPixel(uint16_t src, int x, int y, const SpeakerFace& face) {
+    if (FaceColorOrWhiteAccessory(src, x, y)) {
+        return RecolorAccessoryPixel(src, face);
+    }
+    if (CoolLensStripe(src)) {
+        return src;
+    }
+    const bool bright = PanelPixelLuma(src) >= 280;
+    return Rgb888ToPanel565(bright ? 0xFFFFFF : 0x000000);
+}
+
 inline uint16_t PaintGrokHappyPixel(int x, int y) {
     return PaintGrokGlyphPixel(x, y, kGrokEyeHappyGlyphAlpha);
 }
@@ -878,7 +935,7 @@ inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const S
                                  FaceMood mood = FaceMood::Open, bool left_open = true,
                                  bool right_open = true, bool grok_logo = true, bool follow_eaf = false,
                                  bool grok_happy = false, const uint8_t* gemi_keep = nullptr,
-                                 bool hide_gemi_glass = false) {
+                                 bool hide_gemi_glass = false, bool grok_wink = false) {
     if (RectContains(preview, x, y) || RectContains(camera, x, y)) {
         return src;
     }
@@ -890,27 +947,51 @@ inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const S
             return PaintGrokLogoPixel(x, y);
         }
         if (grok_happy) {
-            return PaintGrokHappyPixel(x, y);
+            if (GrokHappyGlyphCovers(x, y)) {
+                return PaintGrokHappyPixel(x, y);
+            }
+            return GrokPuppyPixel(src, x, y, face);
         }
-        if (FaceColorOrWhiteAccessory(src, x, y)) {
-            return RecolorAccessoryPixel(src, face);
+        if (grok_wink) {
+            if (left_open && GrokGlyphAlphaSide(x, y, true, kGrokEyeGlyphAlpha) != 0) {
+                return PaintGrokGlyphSide(x, y, true, kGrokEyeGlyphAlpha);
+            }
+            if (right_open && GrokGlyphAlphaSide(x, y, false, kGrokEyeGlyphAlpha) != 0) {
+                return PaintGrokGlyphSide(x, y, false, kGrokEyeGlyphAlpha);
+            }
+            if (left_open && x < 120) {
+                return Rgb888ToPanel565(0x000000);
+            }
+            if (right_open && x >= 120) {
+                return Rgb888ToPanel565(0x000000);
+            }
+            return GrokPuppyPixel(src, x, y, face);
         }
-        const bool bright = PanelPixelLuma(src) >= 280;
-        return Rgb888ToPanel565(bright ? 0xFFFFFF : 0x000000);
+        return GrokPuppyPixel(src, x, y, face);
     }
     if (face.eyes == EyeStyle::Standard || follow_eaf) {
         if (FaceColorOrWhiteAccessory(src, x, y)) {
             return RecolorAccessoryPixel(src, face);
         }
+        if (CoolLensStripe(src)) {
+            return src;
+        }
         SpeakerFace shaped = face;
         shaped.eyes = EyeStyle::Standard;
         return RecolorPixel(src, y, height, shaped);
     }
-    if (gemi_keep != nullptr && face.eyes == EyeStyle::Anime && gemi_keep[y * 240 + x] != 0) {
+    if (gemi_keep != nullptr && (face.eyes == EyeStyle::Anime || face.eyes == EyeStyle::Starburst) &&
+        gemi_keep[y * 240 + x] != 0) {
         return RecolorAccessoryPixel(src, face);
     }
     if (FaceAccessoryPixel(src, x, y)) {
         if (hide_gemi_glass && face.eyes == EyeStyle::Anime && GemiGlassPixel(src)) {
+            return Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+        }
+        if (FacePixelEyeTone(src) && gemi_keep != nullptr) {
+            return Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+        }
+        if (FacePixelEyeTone(src) && PanelPixelLuma(src) < 280) {
             return Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
         }
         return RecolorAccessoryPixel(src, face);
@@ -928,7 +1009,7 @@ inline void RecolorGemiFrame(const uint16_t* src, uint16_t* dst, int width, int 
         return;
     }
     MarkGemiWhiteAccessories(src, width, height, keep, stack, stack_cap);
-    const bool hide_glass = FrameHasGemiGlasses(src, width, height);
+    const bool hide_glass = face.eyes == EyeStyle::Anime && FrameHasGemiGlasses(src, width, height);
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
             const int i = y * width + x;

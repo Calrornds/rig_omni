@@ -302,9 +302,11 @@ int main() {
     Expect(!GrokShowsLogoEyes("listen") && !GrokShowsLogoEyes("thinking") && !GrokShowsLogoEyes("happy") &&
                !GrokShowsLogoEyes("sad"),
            "grok leaves non-neutral emotions off the logo");
-    Expect(GrokShowsHappyEyes("happy") && !GrokShowsHappyEyes("laughing") && !GrokShowsHappyEyes("neutral") &&
-               !GrokShowsHappyEyes("sad"),
-           "grok happy glyph is only the happy emotion");
+    Expect(GrokShowsHappyEyes("happy") && GrokShowsHappyEyes("laughing") && GrokShowsHappyEyes("confident") &&
+               GrokShowsHappyEyes("delicious") && GrokShowsHappyEyes("kiss") && GrokShowsHappyEyes("relaxed") &&
+               !GrokShowsHappyEyes("neutral") && !GrokShowsHappyEyes("sad") && !GrokShowsHappyEyes("winking"),
+           "grok happy glyph covers the happy family");
+    Expect(GrokShowsWinkEyes("winking") && !GrokShowsWinkEyes("neutral"), "grok wink uses the logo on the open eye");
 
     const int left_origin_x = kGrokEyeGlyphLeftX - kGrokEyeGlyphSize / 2;
     const int right_origin_x = kGrokEyeGlyphRightX - kGrokEyeGlyphSize / 2;
@@ -355,10 +357,33 @@ int main() {
            "grok happy eyes are white at both centers");
     Expect(grok_happy_tip != navy && !SameRgb(grok_happy_tip, 0x000000), "grok happy tip stays on the glyph");
     Expect(SameRgb(grok_happy_bg, 0x000000), "grok happy face stays black");
-    const uint16_t grok_laugh_bg = RecolorFacePixel(navy, left_origin_x + happy_opaque_x, glyph_origin_y + happy_opaque_y,
-                                                    240, grok, PixelRect{}, PixelRect{}, FaceMood::Happy, true, true,
-                                                    false, false, false);
-    Expect(SameRgb(grok_laugh_bg, 0x000000), "grok laughing stays on the puppy shape");
+    const uint16_t grok_laugh_eye = RecolorFacePixel(navy, left_origin_x + happy_opaque_x, glyph_origin_y + happy_opaque_y,
+                                                     240, grok, PixelRect{}, PixelRect{}, FaceMood::Happy, true, true,
+                                                     false, false, true);
+    Expect(SameRgb(grok_laugh_eye, 0xFFFFFF), "grok laughing uses the happy glyph");
+    const uint16_t flower = Rgb888ToPanel565(0xF2C14E);
+    Expect(RecolorFacePixel(flower, 120, 190, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Happy, true, true, false,
+                            false, true) == flower,
+           "grok happy keeps the flower");
+    const uint16_t stripe = Rgb888ToPanel565(0xB6B7C0);
+    Expect(PanelPixelLuma(stripe) >= 280 && PanelPixelLuma(stripe) < 700 && FacePixelEyeTone(stripe),
+           "cool stripe is a mid gray");
+    Expect(RecolorFacePixel(stripe, 70, 120, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Open, true, true, false) ==
+               stripe,
+           "grok cool keeps the gray lens stripes");
+    Expect(RecolorFacePixel(stripe, 70, 120, 240, nemo, PixelRect{}, PixelRect{}) == stripe,
+           "nemo cool keeps the gray lens stripes");
+    const uint16_t wink_logo = RecolorFacePixel(navy, left_origin_x + opaque_x, glyph_origin_y + opaque_y, 240, grok,
+                                                PixelRect{}, PixelRect{}, FaceMood::Open, true, false, false, false,
+                                                false, nullptr, false, true);
+    const uint16_t wink_closed = RecolorFacePixel(white, 164, 120, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Open,
+                                                  true, false, false, false, false, nullptr, false, true);
+    Expect(SameRgb(wink_logo, 0xFFFFFF), "grok wink paints the open eye with the logo");
+    Expect(SameRgb(wink_closed, 0xFFFFFF), "grok wink keeps the closed eye");
+    Expect(HappyArcAt(kGemiEyeLeftX, kGemiEyeY - 20, kGemiEyeLeftX, kGemiEyeY), "gemini happy arc sits higher");
+    Expect(!HappyArcAt(kGemiEyeLeftX, kGemiEyeY + 40, kGemiEyeLeftX, kGemiEyeY), "gemini happy arc leaves the old low band");
+    Expect(SleepyLidAt(kGemiEyeLeftX, kGemiEyeY + 9, kGemiEyeLeftX, kGemiEyeY), "gemini sleepy lid sits lower");
+    Expect(!SleepyLidAt(kGemiEyeLeftX, kGemiEyeY - 20, kGemiEyeLeftX, kGemiEyeY), "gemini sleepy lid leaves the old high band");
     const uint16_t grok_sad_bg = RecolorFacePixel(navy, 8, 180, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Open, true,
                                                   true, false);
     const uint16_t grok_sad_eye = RecolorFacePixel(white, 76, 120, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Open,
@@ -408,6 +433,38 @@ int main() {
     Expect(gemini_sad_bg != gemini_sad_eye && !SameRgb(gemini_sad_bg, 0x0C102C),
            "gemini sad keeps the gradient behind the anime eyes");
     Expect(gemini_sad_rim == gemini_rim_bg, "gemini hides the puppy eye rim");
+    Expect(RecolorFacePixel(faint, 20, 40, 240, gemini, PixelRect{}, PixelRect{}) ==
+               Rgb888ToPanel565(FaceBackgroundRgb(40, 240, gemini)),
+           "gemini leaves faint gray circles in the background");
+    Expect(RecolorFacePixel(faint, 20, 40, 240, claude, PixelRect{}, PixelRect{}) ==
+               Rgb888ToPanel565(FaceBackgroundRgb(40, 240, claude)),
+           "claude leaves faint gray circles in the background");
+    uint16_t mouth_src[240 * 240] = {};
+    uint16_t mouth_dst[240 * 240] = {};
+    uint8_t mouth_keep[240 * 240] = {};
+    int mouth_stack[240 * 240] = {};
+    for (int y = 156; y <= 200; ++y) {
+        for (int x = 104; x <= 128; ++x) {
+            mouth_src[y * 240 + x] = white;
+        }
+    }
+    RecolorGemiFrame(mouth_src, mouth_dst, 240, 240, gemini, FaceMood::Open, true, true, mouth_keep, mouth_stack,
+                     240 * 240);
+    Expect(SameRgb(mouth_dst[160 * 240 + 110], 0xFFFFFF) && SameRgb(mouth_dst[160 * 240 + 112], 0xFFFFFF),
+           "gemini keeps the shocked mouth inside the puppy eye boxes");
+    uint16_t halo_src[240 * 240] = {};
+    uint16_t halo_dst[240 * 240] = {};
+    uint8_t halo_keep[240 * 240] = {};
+    int halo_stack[240 * 240] = {};
+    halo_src[1 * 240 + 103] = faint;
+    halo_src[1 * 240 + 104] = faint;
+    halo_src[1 * 240 + 105] = faint;
+    RecolorGemiFrame(halo_src, halo_dst, 240, 240, gemini, FaceMood::Open, true, true, halo_keep, halo_stack, 240 * 240);
+    Expect(halo_dst[1 * 240 + 104] == Rgb888ToPanel565(FaceBackgroundRgb(1, 240, gemini)),
+           "gemini listen drops faint halo dots");
+    RecolorGemiFrame(halo_src, halo_dst, 240, 240, claude, FaceMood::Open, true, true, halo_keep, halo_stack, 240 * 240);
+    Expect(halo_dst[1 * 240 + 104] == Rgb888ToPanel565(FaceBackgroundRgb(1, 240, claude)),
+           "claude listen drops faint halo dots");
     uint16_t confused_src[240 * 240] = {};
     uint16_t confused_dst[240 * 240] = {};
     uint8_t confused_keep[240 * 240] = {};
