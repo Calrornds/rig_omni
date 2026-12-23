@@ -33,18 +33,19 @@ Cuando `speaker` es `bot`, y solo entonces, se agrega `accent` con un color `#RR
 {"session_id":"<session_id>","type":"speaker","speaker":"bot","accent":"#RRGGBB"}
 ```
 
-Valores de `speaker`, exactos, en minúsculas: `grok`, `gemini`, `claude`, `bot`, `nemo`, `linxis-jr`.
+Valores de `speaker`, exactos, en minúsculas: `grok`, `gemini`, `claude`, `bot`, `nemo`, `chief`, `linxis-jr`, `junior`.
 
 `session_id` es el de la sesión WebSocket ya abierta, el mismo que en los demás mensajes. El firmware puede ignorarlo al aplicar la paleta. Si `speaker` es `bot` y `accent` falta o no es `#` más seis hex, el firmware ignora el mensaje y deja la paleta anterior.
 
 Ningún otro campo forma parte del contrato. El puente no manda los hex de las paletas fijas. Solo manda `accent` cuando `speaker` es `bot`. El firmware aplica estas paletas en los ojos y la cara de EmoteDisplay sobre el GC9A01. Los colores se distinguen entre sí.
 
-- `grok`: azul eléctrico `#0077FF`, acento naranja `#FF6A00`.
-- `gemini`: degradado de violeta `#7C3AED` a rosa `#F472B6`.
-- `claude`: terracota `#C45C3E`, acento naranja arcilla `#E08A5C`.
-- `bot`: fondo negro `#000000` y el `accent` del mensaje.
-- `nemo`: invertido. Ojos negros `#000000` sobre fondo azul marino `#0A1F44`.
-- `linxis-jr`: ámbar `#F5A623` sobre negro `#000000`.
+- `grok`: cara estándar del firmware, fondo negro `#000000` y ojos sin recolorar.
+- `gemini`: degradado vertical `#3B1278` → `#D92B8A` y ojos anime.
+- `claude`: fondo terracota `#D97757` y ojos blancos en asterisco.
+- `bot`: fondo sólido del `accent` y ojos blancos `#FFFFFF`.
+- `nemo`: fondo turquesa `#12BFA8` y ojos blancos `#FFFFFF`.
+- `chief`: fondo azul `#2B72F6` y ojos blancos `#FFFFFF`.
+- `linxis-jr` y `junior`: fondo naranja `#F59B1A` y ojos blancos `#FFFFFF`.
 
 El robot no tiene LEDs RGB. El láser solo prende y apaga. Ni el láser ni un LED se usan para este color.
 
@@ -101,7 +102,7 @@ Tool MCP nueva, solo en la placa Puppy, registrada en `InitializeTools()` y fuer
 
 - Nombre: `self.screen.set_eye_color`.
 - Argumento: `color` (string, obligatorio). Forma exacta `#RRGGBB`: numeral y seis dígitos hexadecimales, mayúsculas o minúsculas.
-- Efecto: los ojos y la cara de EmoteDisplay se pintan con ese color sobre fondo negro `#000000`, con la misma paleta que `speaker` `bot`. El color queda hasta el próximo mensaje `speaker` válido, que aplica la paleta de su asistente, o hasta reiniciar.
+- Efecto: los ojos y la cara de EmoteDisplay se pintan con fondo sólido de ese color y ojos blancos `#FFFFFF`, con la misma paleta que `speaker` `bot`. El color queda hasta el próximo mensaje `speaker` válido, que aplica la paleta de su asistente, o hasta reiniciar.
 - Resultado exitoso: `true`.
 - Si `color` no tiene la forma `#RRGGBB`, o no viene, la tool falla con el mensaje `Invalid color` y la paleta no cambia.
 - La expresión no usa esta tool. Sigue el mensaje `{"session_id":"<uuid>","type":"llm","emotion":"<nombre>"}`.

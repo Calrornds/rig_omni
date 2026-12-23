@@ -74,6 +74,11 @@ static int s_panel_width = 0;
 static int s_panel_height = 0;
 static SpeakerFace s_speaker_faces[2] = {};
 static std::atomic<int> s_speaker_face_published{0};
+static std::atomic<int> s_face_mood{static_cast<int>(FaceMood::Open)};
+static std::atomic<int> s_left_eye_open{1};
+static std::atomic<int> s_right_eye_open{1};
+static int s_left_eye_bright = 8;
+static int s_right_eye_bright = 8;
 static std::atomic<uint64_t> s_keep_preview{0};
 static std::atomic<uint64_t> s_keep_camera{0};
 
@@ -81,6 +86,10 @@ static void PublishSpeakerFace(const SpeakerFace& face) {
     const int next = s_speaker_face_published.load(std::memory_order_relaxed) ^ 1;
     s_speaker_faces[next] = face;
     s_speaker_face_published.store(next, std::memory_order_release);
+    s_left_eye_open.store(1, std::memory_order_release);
+    s_right_eye_open.store(1, std::memory_order_release);
+    s_left_eye_bright = 8;
+    s_right_eye_bright = 8;
 }
 
 static SpeakerFace LoadSpeakerFace() {
@@ -113,18 +122,58 @@ static void PublishKeep(bool preview, const PixelRect& rect) {
     }
 }
 
+static FaceMood LoadFaceMood() {
+    return static_cast<FaceMood>(s_face_mood.load(std::memory_order_acquire));
+}
+
+static void PublishFaceMood(FaceMood mood) {
+    s_face_mood.store(static_cast<int>(mood), std::memory_order_release);
+}
+
+static void SampleEyeOpenness(uint16_t src, int x, int y) {
+    if (AbsInt(y - kFaceEyeY) > 2) {
+        return;
+    }
+    if (PanelPixelLuma(src) < 280) {
+        return;
+    }
+    if (AbsInt(x - kFaceEyeLeftX) <= 8) {
+        s_left_eye_bright += 1;
+    }
+    if (AbsInt(x - kFaceEyeRightX) <= 8) {
+        s_right_eye_bright += 1;
+    }
+}
+
 static void RecolorFlush(uint16_t* pixels, int width, int rows, int x_start, int y_start) {
     const SpeakerFace face = LoadSpeakerFace();
     if (!face.active || s_panel_height <= 0 || width <= 0 || rows <= 0) {
         return;
     }
+    const FaceMood mood = LoadFaceMood();
+    if (y_start == 0) {
+        if (mood == FaceMood::Happy) {
+            s_left_eye_open.store(1, std::memory_order_release);
+            s_right_eye_open.store(1, std::memory_order_release);
+        } else {
+            s_left_eye_open.store(s_left_eye_bright >= 3 ? 1 : 0, std::memory_order_release);
+            s_right_eye_open.store(s_right_eye_bright >= 3 ? 1 : 0, std::memory_order_release);
+        }
+        s_left_eye_bright = 0;
+        s_right_eye_bright = 0;
+    }
     const PixelRect preview = UnpackRect(s_keep_preview.load(std::memory_order_acquire));
     const PixelRect camera = UnpackRect(s_keep_camera.load(std::memory_order_acquire));
+    const bool left_open = s_left_eye_open.load(std::memory_order_acquire) != 0;
+    const bool right_open = s_right_eye_open.load(std::memory_order_acquire) != 0;
     for (int row = 0; row < rows; ++row) {
         uint16_t* line = pixels + static_cast<size_t>(row) * static_cast<size_t>(width);
         const int y = y_start + row;
         for (int col = 0; col < width; ++col) {
-            line[col] = RecolorFacePixel(line[col], x_start + col, y, s_panel_height, face, preview, camera);
+            const uint16_t src = line[col];
+            SampleEyeOpenness(src, x_start + col, y);
+            line[col] = RecolorFacePixel(src, x_start + col, y, s_panel_height, face, preview, camera, mood,
+                                         left_open, right_open);
         }
     }
 }
@@ -275,6 +324,7 @@ EmoteDisplay::~EmoteDisplay()
 void EmoteDisplay::SetEmotion(const char* const emotion)
 {
     ESP_LOGI(TAG, "SetEmotion: %s", emotion);
+    PublishFaceMood(FaceMoodFromEmotion(emotion));
     if (emote_handle_ && emotion && strlen(emotion) > 0) {
         emote_set_anim_emoji(emote_handle_, emotion);
     }

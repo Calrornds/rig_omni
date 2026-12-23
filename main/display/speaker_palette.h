@@ -3,11 +3,25 @@
 #include <cstdint>
 #include <cstring>
 
+enum class EyeStyle : uint8_t {
+    Standard = 0,
+    Anime = 1,
+    Starburst = 2,
+};
+
+enum class FaceMood : uint8_t {
+    Open = 0,
+    Happy = 1,
+    Sleepy = 2,
+};
+
 struct SpeakerFace {
     uint32_t background = 0;
     uint32_t foreground = 0;
+    uint32_t background_to = 0;
     bool gradient = false;
     bool active = false;
+    EyeStyle eyes = EyeStyle::Standard;
 };
 
 inline SpeakerFace FaceWhileSession(bool open, const SpeakerFace& current) {
@@ -47,34 +61,54 @@ inline bool ParseSpeakerMessage(const char* speaker, const char* accent, Speaker
     }
     SpeakerFace face;
     face.active = true;
+    face.foreground = 0xFFFFFF;
+    face.eyes = EyeStyle::Standard;
     if (std::strcmp(speaker, "grok") == 0) {
-        face.background = 0x0077FF;
-        face.foreground = 0xFF6A00;
-    } else if (std::strcmp(speaker, "gemini") == 0) {
-        face.background = 0x7C3AED;
-        face.foreground = 0xF472B6;
-        face.gradient = true;
-    } else if (std::strcmp(speaker, "claude") == 0) {
-        face.background = 0xC45C3E;
-        face.foreground = 0xE08A5C;
-    } else if (std::strcmp(speaker, "nemo") == 0) {
-        face.background = 0x0A1F44;
-        face.foreground = 0x000000;
-    } else if (std::strcmp(speaker, "linxis-jr") == 0) {
+        face.active = false;
         face.background = 0x000000;
-        face.foreground = 0xF5A623;
+        face.foreground = 0xFFFFFF;
+    } else if (std::strcmp(speaker, "gemini") == 0) {
+        face.background = 0x3B1278;
+        face.background_to = 0xD92B8A;
+        face.foreground = 0xFFFFFF;
+        face.gradient = true;
+        face.eyes = EyeStyle::Anime;
+    } else if (std::strcmp(speaker, "claude") == 0) {
+        face.background = 0xD97757;
+        face.eyes = EyeStyle::Starburst;
+    } else if (std::strcmp(speaker, "nemo") == 0) {
+        face.background = 0x12BFA8;
+    } else if (std::strcmp(speaker, "chief") == 0) {
+        face.background = 0x2B72F6;
+    } else if (std::strcmp(speaker, "linxis-jr") == 0 || std::strcmp(speaker, "junior") == 0) {
+        face.background = 0xF59B1A;
     } else if (std::strcmp(speaker, "bot") == 0) {
         uint32_t color = 0;
         if (!ParseAccentColor(accent, &color)) {
             return false;
         }
-        face.background = 0x000000;
-        face.foreground = color;
+        face.background = color;
+        face.foreground = 0xFFFFFF;
     } else {
         return false;
     }
     *out = face;
     return true;
+}
+
+inline FaceMood FaceMoodFromEmotion(const char* emotion) {
+    if (emotion == nullptr) {
+        return FaceMood::Open;
+    }
+    if (std::strcmp(emotion, "happy") == 0 || std::strcmp(emotion, "laughing") == 0 ||
+        std::strcmp(emotion, "loving") == 0 || std::strcmp(emotion, "kiss") == 0 ||
+        std::strcmp(emotion, "silly") == 0) {
+        return FaceMood::Happy;
+    }
+    if (std::strcmp(emotion, "sleepy") == 0 || std::strcmp(emotion, "relaxed") == 0) {
+        return FaceMood::Sleepy;
+    }
+    return FaceMood::Open;
 }
 
 inline int MixChannel(int from, int to, int t, int denom) {
@@ -145,32 +179,213 @@ inline PixelRect CameraBadgeRect(int panel_width) {
     return rect;
 }
 
+inline uint32_t FaceBackgroundRgb(int y, int height, const SpeakerFace& face) {
+    if (!face.gradient) {
+        return face.background;
+    }
+    const int denom = height > 1 ? height - 1 : 1;
+    const uint32_t to = face.background_to != 0 ? face.background_to : face.foreground;
+    return MixRgb(face.background, to, y, denom);
+}
+
 inline uint16_t RecolorPixel(uint16_t src, int y, int height, const SpeakerFace& face) {
     if (!face.active) {
         return src;
     }
-    const bool bright = PanelPixelLuma(src) >= 280;
-    uint32_t rgb = bright ? face.foreground : face.background;
-    if (face.gradient) {
-        const int denom = height > 1 ? height - 1 : 1;
-        int t = y;
-        if (t < 0) {
-            t = 0;
-        }
-        if (t > denom) {
-            t = denom;
-        }
-        const int scale = denom * 2;
-        rgb = bright ? MixRgb(face.background, face.foreground, t + denom, scale)
-                     : MixRgb(face.background, face.foreground, t, scale);
+    const uint32_t ground = FaceBackgroundRgb(y, height, face);
+    if (face.eyes != EyeStyle::Standard) {
+        return Rgb888ToPanel565(ground);
     }
-    return Rgb888ToPanel565(rgb);
+    const bool bright = PanelPixelLuma(src) >= 280;
+    return Rgb888ToPanel565(bright ? face.foreground : ground);
+}
+
+constexpr int kFaceEyeLeftX = 70;
+constexpr int kFaceEyeRightX = 168;
+constexpr int kFaceEyeY = 112;
+constexpr int kAnimeEyeRadius = 40;
+constexpr int kStarburstRadius = 34;
+
+inline int Dist2(int x0, int y0, int x1, int y1) {
+    const int dx = x0 - x1;
+    const int dy = y0 - y1;
+    return dx * dx + dy * dy;
+}
+
+inline bool InCircle(int x, int y, int cx, int cy, int radius) {
+    return Dist2(x, y, cx, cy) <= radius * radius;
+}
+
+inline int AbsInt(int value) {
+    return value < 0 ? -value : value;
+}
+
+inline bool NearSegment(int px, int py, int x0, int y0, int x1, int y1, int radius) {
+    const int vx = x1 - x0;
+    const int vy = y1 - y0;
+    const int wx = px - x0;
+    const int wy = py - y0;
+    const int len2 = vx * vx + vy * vy;
+    int t_num = wx * vx + wy * vy;
+    int t_den = len2 > 0 ? len2 : 1;
+    if (t_num < 0) {
+        t_num = 0;
+    }
+    if (t_num > t_den) {
+        t_num = t_den;
+    }
+    const int qx = x0 + vx * t_num / t_den;
+    const int qy = y0 + vy * t_num / t_den;
+    return Dist2(px, py, qx, qy) <= radius * radius;
+}
+
+inline bool SparkleAt(int x, int y, int cx, int cy) {
+    const int dx = AbsInt(x - cx);
+    const int dy = AbsInt(y - cy);
+    if (dx <= 1 && dy <= 5) {
+        return true;
+    }
+    if (dy <= 1 && dx <= 5) {
+        return true;
+    }
+    return dx <= 2 && dy <= 2;
+}
+
+inline bool HappyArcAt(int x, int y, int cx, int cy) {
+    const int dx = x - cx;
+    const int dy = y - (cy - 6);
+    const int r2 = dx * dx + dy * dy;
+    if (r2 < 18 * 18 || r2 > 28 * 28) {
+        return false;
+    }
+    return dy <= 4;
+}
+
+inline bool ClosedLidAt(int x, int y, int cx, int cy) {
+    return NearSegment(x, y, cx - 26, cy + 2, cx + 26, cy + 2, 4);
+}
+
+inline bool AnimeOpenEyeRgb(int x, int y, int cx, int cy, bool sleepy, uint32_t* rgb) {
+    const int lid = sleepy ? 16 : 0;
+    if (y < cy - kAnimeEyeRadius + lid) {
+        return false;
+    }
+    if (!InCircle(x, y, cx, cy, kAnimeEyeRadius)) {
+        return false;
+    }
+    *rgb = 0xFFFFFF;
+    const int iris_r = sleepy ? 22 : 28;
+    if (!InCircle(x, y, cx, cy + (sleepy ? 4 : 0), iris_r)) {
+        return true;
+    }
+    const int iris_top = cy - iris_r;
+    const int iris_span = iris_r * 2 > 0 ? iris_r * 2 : 1;
+    *rgb = MixRgb(0x1E0B4B, 0xC084FC, y - iris_top, iris_span);
+    if (y >= cy + iris_r / 3 && InCircle(x, y, cx, cy + (sleepy ? 4 : 0), iris_r)) {
+        *rgb = 0xF472B6;
+    }
+    if (InCircle(x, y, cx, cy + (sleepy ? 6 : 2), sleepy ? 8 : 12)) {
+        *rgb = 0x12062E;
+    }
+    if (InCircle(x, y, cx - 10, cy - 10, 6) || InCircle(x, y, cx + 8, cy - 4, 3) ||
+        InCircle(x, y, cx - 3, cy + 8, 2)) {
+        *rgb = 0xFFFFFF;
+    }
+    return true;
+}
+
+inline bool StarburstOpenEyeRgb(int x, int y, int cx, int cy, bool sleepy, uint32_t* rgb) {
+    static constexpr int kCos[11] = {256, 215, 105, -39, -170, -247, -247, -170, -39, 105, 215};
+    static constexpr int kSin[11] = {0, 139, 233, 253, 191, 68, -68, -191, -253, -233, -139};
+    const int reach = sleepy ? 18 : kStarburstRadius;
+    if (InCircle(x, y, cx, cy, sleepy ? 7 : 10)) {
+        *rgb = 0xFFFFFF;
+        return true;
+    }
+    for (int i = 0; i < 11; ++i) {
+        const int x1 = cx + kCos[i] * reach / 256;
+        const int y1 = cy + kSin[i] * reach / 256;
+        if (NearSegment(x, y, cx, cy, x1, y1, sleepy ? 3 : 4)) {
+            *rgb = 0xFFFFFF;
+            return true;
+        }
+        if (InCircle(x, y, x1, y1, sleepy ? 3 : 4)) {
+            *rgb = 0xFFFFFF;
+            return true;
+        }
+    }
+    return false;
+}
+
+inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, bool left_open,
+                         bool right_open, uint32_t* rgb) {
+    const int centers[2] = {kFaceEyeLeftX, kFaceEyeRightX};
+    const bool open[2] = {left_open, right_open};
+    for (int i = 0; i < 2; ++i) {
+        const int cx = centers[i];
+        const int cy = kFaceEyeY;
+        if (mood == FaceMood::Happy) {
+            if (HappyArcAt(x, y, cx, cy)) {
+                *rgb = 0xFFFFFF;
+                return true;
+            }
+            continue;
+        }
+        if (!open[i]) {
+            if (ClosedLidAt(x, y, cx, cy)) {
+                *rgb = 0xFFFFFF;
+                return true;
+            }
+            continue;
+        }
+        if (face.eyes == EyeStyle::Anime) {
+            if (AnimeOpenEyeRgb(x, y, cx, cy, mood == FaceMood::Sleepy, rgb)) {
+                return true;
+            }
+        } else if (face.eyes == EyeStyle::Starburst) {
+            if (StarburstOpenEyeRgb(x, y, cx, cy, mood == FaceMood::Sleepy, rgb)) {
+                return true;
+            }
+        }
+    }
+    if (mood == FaceMood::Happy) {
+        if (face.eyes == EyeStyle::Anime) {
+            if (SparkleAt(x, y, 36, 78) || SparkleAt(x, y, 204, 78) || SparkleAt(x, y, 120, 64) ||
+                SparkleAt(x, y, 48, 148) || SparkleAt(x, y, 192, 148)) {
+                *rgb = 0xFFFFFF;
+                return true;
+            }
+        } else if (face.eyes == EyeStyle::Starburst) {
+            if (SparkleAt(x, y, 38, 80) || SparkleAt(x, y, 202, 80)) {
+                *rgb = 0xFFFFFF;
+                return true;
+            }
+        }
+    } else if (face.eyes == EyeStyle::Anime && mood == FaceMood::Open && left_open && right_open) {
+        if (SparkleAt(x, y, 34, 76) || SparkleAt(x, y, 206, 76)) {
+            *rgb = 0xFFFFFF;
+            return true;
+        }
+    }
+    return false;
 }
 
 inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const SpeakerFace& face,
-                                 const PixelRect& preview, const PixelRect& camera) {
+                                 const PixelRect& preview, const PixelRect& camera,
+                                 FaceMood mood = FaceMood::Open, bool left_open = true,
+                                 bool right_open = true) {
     if (RectContains(preview, x, y) || RectContains(camera, x, y)) {
         return src;
+    }
+    if (!face.active) {
+        return src;
+    }
+    if (face.eyes == EyeStyle::Standard) {
+        return RecolorPixel(src, y, height, face);
+    }
+    uint32_t eye = 0;
+    if (CustomEyeRgb(x, y, face, mood, left_open, right_open, &eye)) {
+        return Rgb888ToPanel565(eye);
     }
     return RecolorPixel(src, y, height, face);
 }
