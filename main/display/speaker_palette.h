@@ -365,6 +365,13 @@ inline bool FaceAccessoryPixel(uint16_t src, int x, int y) {
     return !PuppyEyeRegionContains(x, y);
 }
 
+inline bool FaceColorOrWhiteAccessory(uint16_t src, int x, int y) {
+    if (!FaceAccessoryPixel(src, x, y)) {
+        return false;
+    }
+    return !FacePixelEyeTone(src) || PanelPixelLuma(src) >= 280;
+}
+
 inline uint16_t RecolorAccessoryPixel(uint16_t src, const SpeakerFace& face) {
     if (FacePixelEyeTone(src)) {
         return Rgb888ToPanel565(face.foreground);
@@ -885,14 +892,14 @@ inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const S
         if (grok_happy) {
             return PaintGrokHappyPixel(x, y);
         }
-        if (FaceAccessoryPixel(src, x, y)) {
+        if (FaceColorOrWhiteAccessory(src, x, y)) {
             return RecolorAccessoryPixel(src, face);
         }
         const bool bright = PanelPixelLuma(src) >= 280;
         return Rgb888ToPanel565(bright ? 0xFFFFFF : 0x000000);
     }
     if (face.eyes == EyeStyle::Standard || follow_eaf) {
-        if (FaceAccessoryPixel(src, x, y)) {
+        if (FaceColorOrWhiteAccessory(src, x, y)) {
             return RecolorAccessoryPixel(src, face);
         }
         SpeakerFace shaped = face;

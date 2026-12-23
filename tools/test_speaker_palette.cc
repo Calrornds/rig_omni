@@ -385,6 +385,19 @@ int main() {
     Expect(SameRgb(RecolorFacePixel(white, 76, 120, 240, nemo, PixelRect{}, PixelRect{}), 0xFFFFFF) &&
                SameRgb(RecolorFacePixel(white, 76, 120, 240, chief, PixelRect{}, PixelRect{}), 0xFFFFFF),
            "nemo and chief eyes stay white");
+    const uint16_t faint = Rgb888ToPanel565(0x42455B);
+    Expect(PanelPixelLuma(faint) >= 120 && PanelPixelLuma(faint) < 280 && FacePixelEyeTone(faint),
+           "listen speck is a faint gray");
+    Expect(RecolorFacePixel(faint, 103, 1, 240, nemo, PixelRect{}, PixelRect{}) == RecolorPixel(faint, 1, 240, nemo) &&
+               RecolorFacePixel(faint, 103, 1, 240, chief, PixelRect{}, PixelRect{}) == RecolorPixel(faint, 1, 240, chief) &&
+               RecolorFacePixel(faint, 103, 1, 240, junior, PixelRect{}, PixelRect{}) == RecolorPixel(faint, 1, 240, junior) &&
+               RecolorFacePixel(faint, 103, 1, 240, bot, PixelRect{}, PixelRect{}) == RecolorPixel(faint, 1, 240, bot),
+           "nemo chief junior and bot leave faint gray specks in the background");
+    Expect(SameRgb(RecolorFacePixel(faint, 103, 1, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Open, true, true, false),
+                   0x000000),
+           "grok leaves faint gray specks on black");
+    Expect(SameRgb(RecolorFacePixel(wave, 220, 72, 240, nemo, PixelRect{}, PixelRect{}), 0xFFFFFF),
+           "nemo listen keeps the white waves");
     const uint16_t gemini_sad_eye = RecolorFacePixel(white, kGemiEyeLeftX, 120, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Open,
                                                      true, true, true, false);
     const uint16_t gemini_sad_bg = RecolorFacePixel(navy, 8, 180, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Open,
