@@ -574,7 +574,7 @@ int main() {
            "gemini laughing arc sits below the happy arc and above the old band");
     Expect(!HappyArcAt(kGemiEyeLeftX, kGemiEyeY - 74, kGemiEyeLeftX, kGemiEyeY, kGemiLaughRise),
            "gemini laughing arc stays below the happy peak");
-    Expect(SleepyArcCentered(kGemiEyeLeftX, kGemiEyeY + 36, kGemiEyeLeftX, kGemiEyeY, 100),
+    Expect(SleepyArcCentered(kGemiEyeLeftX, kGemiEyeY + 26, kGemiEyeLeftX, kGemiEyeY, 100),
            "gemini sleepy arc sits lower");
     Expect(!SleepyArcCentered(kGemiEyeLeftX, kGemiEyeY - 36, kGemiEyeLeftX, kGemiEyeY, 100),
            "gemini sleepy arc leaves the happy band");
