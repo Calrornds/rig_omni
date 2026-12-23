@@ -228,7 +228,7 @@ static void BeginEyeFrame() {
 }
 
 static void DecideEyeOpenness() {
-    if (LoadFaceMood() == FaceMood::Happy) {
+    if (LoadFaceMood() == FaceMood::Happy || LoadFaceMood() == FaceMood::Kiss) {
         s_left_eye_open.store(1, std::memory_order_release);
         s_right_eye_open.store(1, std::memory_order_release);
         return;

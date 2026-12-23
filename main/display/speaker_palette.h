@@ -17,6 +17,11 @@ enum class FaceMood : uint8_t {
     Open = 0,
     Happy = 1,
     Sleepy = 2,
+    Sad = 3,
+    Angry = 4,
+    Shy = 5,
+    Confused = 6,
+    Kiss = 7,
 };
 
 enum class EmotionScope : uint8_t {
@@ -143,11 +148,27 @@ inline FaceMood FaceMoodFromEmotion(const char* emotion) {
         return FaceMood::Open;
     }
     if (std::strcmp(emotion, "happy") == 0 || std::strcmp(emotion, "laughing") == 0 ||
-        std::strcmp(emotion, "kiss") == 0 || std::strcmp(emotion, "relaxed") == 0) {
+        std::strcmp(emotion, "relaxed") == 0 || std::strcmp(emotion, "confident") == 0 ||
+        std::strcmp(emotion, "delicious") == 0) {
         return FaceMood::Happy;
+    }
+    if (std::strcmp(emotion, "kiss") == 0) {
+        return FaceMood::Kiss;
     }
     if (std::strcmp(emotion, "sleepy") == 0) {
         return FaceMood::Sleepy;
+    }
+    if (std::strcmp(emotion, "sad") == 0 || std::strcmp(emotion, "crying") == 0) {
+        return FaceMood::Sad;
+    }
+    if (std::strcmp(emotion, "angry") == 0) {
+        return FaceMood::Angry;
+    }
+    if (std::strcmp(emotion, "embarrassed") == 0) {
+        return FaceMood::Shy;
+    }
+    if (std::strcmp(emotion, "confused") == 0) {
+        return FaceMood::Confused;
     }
     return FaceMood::Open;
 }
@@ -410,6 +431,26 @@ inline bool ClosedLidAt(int x, int y, int cx, int cy) {
     return NearSegment(x, y, cx - 26, cy + 2, cx + 26, cy + 2, 4);
 }
 
+inline bool SleepyLidAt(int x, int y, int cx, int cy) {
+    const int dx = x - cx;
+    const int dy = y - (cy + 2);
+    const int r2 = dx * dx + dy * dy;
+    if (r2 < 16 * 16 || r2 > 28 * 28) {
+        return false;
+    }
+    return dy >= -2;
+}
+
+inline int SadLidY(int x, int cx, bool left) {
+    const int outward = left ? (cx - x) : (x - cx);
+    return kFaceEyeY + 2 + outward / 2;
+}
+
+inline int AngryLidY(int x, int cx, bool left) {
+    const int inward = left ? (x - cx) : (cx - x);
+    return kFaceEyeY - 8 + inward / 2;
+}
+
 inline bool AnimeOpenEyeRgb(int x, int y, int cx, int cy, bool sleepy, uint32_t* rgb) {
     const int rx = kAnimeEyeRx;
     const int ry = sleepy ? 30 : kAnimeEyeRy;
@@ -439,6 +480,17 @@ inline bool AnimeOpenEyeRgb(int x, int y, int cx, int cy, bool sleepy, uint32_t*
         *rgb = 0xFFFFFF;
     }
     return true;
+}
+
+inline bool AnimeLidEyeRgb(int x, int y, int cx, int cy, int lid_y, uint32_t* rgb) {
+    if (y < lid_y - 3) {
+        return false;
+    }
+    if (y <= lid_y + 3 && InOval(x, y, cx, cy, kAnimeEyeRx + 3, kAnimeEyeRy + 2)) {
+        *rgb = 0x12081F;
+        return true;
+    }
+    return AnimeOpenEyeRgb(x, y, cx, cy, false, rgb);
 }
 
 inline bool StarburstOpenEyeRgb(int x, int y, int cx, int cy, bool sleepy, uint32_t* rgb) {
@@ -478,6 +530,18 @@ inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, b
             }
             continue;
         }
+        if (mood == FaceMood::Kiss && face.eyes == EyeStyle::Anime) {
+            if (i == 0) {
+                if (HappyArcAt(x, y, cx, cy)) {
+                    *rgb = 0xFFFFFF;
+                    return true;
+                }
+            } else if (ClosedLidAt(x, y, cx, cy)) {
+                *rgb = 0xFFFFFF;
+                return true;
+            }
+            continue;
+        }
         if (!open[i]) {
             if (ClosedLidAt(x, y, cx, cy)) {
                 *rgb = 0xFFFFFF;
@@ -486,7 +550,38 @@ inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, b
             continue;
         }
         if (face.eyes == EyeStyle::Anime) {
-            if (AnimeOpenEyeRgb(x, y, cx, cy, mood == FaceMood::Sleepy, rgb)) {
+            if (mood == FaceMood::Sleepy) {
+                if (SleepyLidAt(x, y, cx, cy)) {
+                    *rgb = 0xFFFFFF;
+                    return true;
+                }
+                continue;
+            }
+            if (mood == FaceMood::Sad) {
+                if (AnimeLidEyeRgb(x, y, cx, cy, SadLidY(x, cx, i == 0), rgb)) {
+                    return true;
+                }
+                continue;
+            }
+            if (mood == FaceMood::Angry) {
+                if (AnimeLidEyeRgb(x, y, cx, cy, AngryLidY(x, cx, i == 0), rgb)) {
+                    return true;
+                }
+                continue;
+            }
+            if (mood == FaceMood::Shy) {
+                if (AnimeLidEyeRgb(x, y, cx, cy, cy + 16, rgb)) {
+                    return true;
+                }
+                continue;
+            }
+            if (mood == FaceMood::Confused && i == 1) {
+                if (AnimeLidEyeRgb(x, y, cx, cy, cy + 8, rgb)) {
+                    return true;
+                }
+                continue;
+            }
+            if (AnimeOpenEyeRgb(x, y, cx, cy, false, rgb)) {
                 return true;
             }
         } else if (face.eyes == EyeStyle::Starburst) {
@@ -508,7 +603,8 @@ inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, b
                 return true;
             }
         }
-    } else if (face.eyes == EyeStyle::Anime && mood == FaceMood::Open && left_open && right_open) {
+    } else if (face.eyes == EyeStyle::Anime && mood != FaceMood::Sleepy && mood != FaceMood::Kiss && left_open &&
+               right_open) {
         if (SparkleAt(x, y, 34, 76) || SparkleAt(x, y, 206, 76)) {
             *rgb = 0xFFFFFF;
             return true;

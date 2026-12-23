@@ -230,6 +230,47 @@ int main() {
     Expect(FaceMoodFromEmotion("neutral") == FaceMood::Open, "neutral emotion maps");
     Expect(FaceMoodFromEmotion("sleepy") == FaceMood::Sleepy, "sleepy emotion maps");
     Expect(FaceMoodFromEmotion("relaxed") == FaceMood::Happy, "relaxed uses the happy arcs");
+    Expect(FaceMoodFromEmotion("confident") == FaceMood::Happy && FaceMoodFromEmotion("delicious") == FaceMood::Happy,
+           "confident and delicious use the happy arcs");
+    Expect(FaceMoodFromEmotion("kiss") == FaceMood::Kiss, "kiss keeps one happy arc and one closed eye");
+    Expect(FaceMoodFromEmotion("sad") == FaceMood::Sad && FaceMoodFromEmotion("crying") == FaceMood::Sad,
+           "sad and crying use the sad lids");
+    Expect(FaceMoodFromEmotion("angry") == FaceMood::Angry, "angry uses the angry lids");
+    Expect(FaceMoodFromEmotion("embarrassed") == FaceMood::Shy, "embarrassed uses the shy lids");
+    Expect(FaceMoodFromEmotion("confused") == FaceMood::Confused, "confused keeps one eye open");
+    const uint16_t gemini_sad_top = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY - 28, 240, gemini, PixelRect{},
+                                                     PixelRect{}, FaceMood::Sad);
+    const uint16_t gemini_sad_low = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY + 12, 240, gemini, PixelRect{},
+                                                     PixelRect{}, FaceMood::Sad);
+    const uint16_t gemini_shy_top = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY, 240, gemini, PixelRect{},
+                                                     PixelRect{}, FaceMood::Shy);
+    Expect(gemini_sad_top == RecolorFacePixel(black, 8, kFaceEyeY - 28, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Sad),
+           "gemini sad lid covers the top of the eye");
+    Expect(gemini_sad_low != gemini_sad_top, "gemini sad eye stays visible below the lid");
+    Expect(gemini_shy_top == RecolorFacePixel(black, 8, kFaceEyeY, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Shy),
+           "gemini embarrassed eyes stay almost closed");
+    Expect(SadLidY(kFaceEyeLeftX - 24, kFaceEyeLeftX, true) > SadLidY(kFaceEyeLeftX + 24, kFaceEyeLeftX, true) &&
+               SadLidY(kFaceEyeRightX + 24, kFaceEyeRightX, false) > SadLidY(kFaceEyeRightX - 24, kFaceEyeRightX, false),
+           "gemini sad lids droop toward the outer corners");
+    Expect(AngryLidY(kFaceEyeLeftX + 24, kFaceEyeLeftX, true) > AngryLidY(kFaceEyeLeftX - 24, kFaceEyeLeftX, true) &&
+               AngryLidY(kFaceEyeRightX - 24, kFaceEyeRightX, false) > AngryLidY(kFaceEyeRightX + 24, kFaceEyeRightX, false),
+           "gemini angry lids drop toward the center");
+    const uint16_t gemini_confused_left = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY, 240, gemini, PixelRect{},
+                                                           PixelRect{}, FaceMood::Confused);
+    const uint16_t gemini_confused_right = RecolorFacePixel(black, kFaceEyeRightX, kFaceEyeY, 240, gemini, PixelRect{},
+                                                            PixelRect{}, FaceMood::Confused);
+    Expect(gemini_confused_left != gemini_confused_right, "gemini confused keeps the left eye open and the right lid down");
+    const uint16_t gemini_kiss_left = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY - 28, 240, gemini, PixelRect{},
+                                                       PixelRect{}, FaceMood::Kiss);
+    const uint16_t gemini_kiss_right_arc = RecolorFacePixel(black, kFaceEyeRightX, kFaceEyeY - 28, 240, gemini, PixelRect{},
+                                                            PixelRect{}, FaceMood::Kiss);
+    const uint16_t gemini_kiss_right_lid = RecolorFacePixel(black, kFaceEyeRightX, kFaceEyeY + 2, 240, gemini, PixelRect{},
+                                                            PixelRect{}, FaceMood::Kiss);
+    Expect(SameRgb(gemini_kiss_left, 0xFFFFFF), "gemini kiss keeps the left happy arc");
+    Expect(gemini_kiss_right_arc == RecolorFacePixel(black, 8, kFaceEyeY - 28, 240, gemini, PixelRect{}, PixelRect{},
+                                                     FaceMood::Kiss),
+           "gemini kiss closes the right eye");
+    Expect(SameRgb(gemini_kiss_right_lid, 0xFFFFFF), "gemini kiss draws the right closed lid");
 
     Expect(GrokShowsLogoEyes("neutral") && GrokShowsLogoEyes(nullptr) && GrokShowsLogoEyes(""),
            "grok logo eyes only in neutral");
