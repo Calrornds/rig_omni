@@ -23,7 +23,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     SpeakerFace face;
-    const char* accent = std::string(argv[2]) == "bot" ? "#22C55E" : nullptr;
+    const char* accent = std::string(argv[2]) == "bot" ? "#9456FF" : nullptr;
     if (!ParseSpeakerMessage(argv[2], accent, &face)) {
         std::fprintf(stderr, "bad speaker\n");
         return 1;
@@ -34,6 +34,8 @@ int main(int argc, char** argv) {
     const bool grok_happy = face.emotions == EmotionScope::Grok && GrokShowsHappyEyes(shown);
     const bool grok_wink = face.emotions == EmotionScope::Grok && GrokShowsWinkEyes(shown);
     const bool follow_eaf = face.eyes == EyeStyle::Anime && GeminiFollowsEaf(shown);
+    const bool keep_original_gray = !grok_happy && !grok_wink;
+    GrokHappyPose grok_pose = GrokHappyPoseFor(shown);
     std::ifstream in(argv[1], std::ios::binary);
     std::vector<uint8_t> rgb(240 * 240 * 3);
     in.read(reinterpret_cast<char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
@@ -63,18 +65,37 @@ int main(int argc, char** argv) {
         left_open = true;
         right_open = true;
     }
+    if (FaceIsWinking(shown)) {
+        DecideWinkEyes(left_bright, right_bright, &left_open, &right_open);
+    }
+    if (grok_logo || grok_happy || grok_wink) {
+        const FaceEyeGeom geom = MeasureFaceEyes(panel.data(), 240, 240, 0);
+        ApplyFaceEyesToGrokPose(&grok_pose, geom, grok_happy ? 69 : 72);
+    }
     std::vector<uint16_t> painted(240 * 240);
     if (face.eyes == EyeStyle::Anime || face.eyes == EyeStyle::Starburst) {
         std::vector<uint8_t> keep(240 * 240);
         std::vector<int> stack(240 * 240);
         RecolorGemiFrame(panel.data(), painted.data(), 240, 240, face, mood, left_open, right_open, keep.data(),
+                         stack.data(), static_cast<int>(stack.size()), shown);
+    } else if (face.eyes == EyeStyle::Standard) {
+        std::vector<uint8_t> keep(240 * 240);
+        std::vector<int> stack(240 * 240);
+        RecolorBotFrame(panel.data(), painted.data(), 240, 240, face, mood, left_open, right_open, shown, keep.data(),
+                        stack.data(), static_cast<int>(stack.size()));
+    } else if (face.eyes == EyeStyle::GrokLogo) {
+        std::vector<uint8_t> keep(240 * 240);
+        std::vector<int> stack(240 * 240);
+        RecolorGrokFrame(panel.data(), painted.data(), 240, 240, face, left_open, right_open, shown, keep.data(),
                          stack.data(), static_cast<int>(stack.size()));
     } else {
         for (int y = 0; y < 240; ++y) {
             for (int x = 0; x < 240; ++x) {
                 const int i = y * 240 + x;
                 painted[i] = RecolorFacePixel(panel[i], x, y, 240, face, PixelRect{}, PixelRect{}, mood, left_open,
-                                              right_open, grok_logo, follow_eaf, grok_happy, nullptr, false, grok_wink);
+                                              right_open, grok_logo, follow_eaf, grok_happy, nullptr, false, grok_wink,
+                                              keep_original_gray, grok_pose, GemiEyePose{}, FaceEyeGeom{},
+                                              FaceIsWinking(shown));
             }
         }
     }
