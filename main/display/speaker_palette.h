@@ -1051,7 +1051,12 @@ inline int BotSadLidY(int x, int cx, bool left, int cy) {
 
 inline int GrokSadLidY(int x, int cx, bool left, int cy) {
     const int outward = left ? (cx - x) : (x - cx);
-    return cy - 18 + outward / 2;
+    return cy - 20 + outward / 3;
+}
+
+inline int GrokAngryLidY(int x, int cx, bool left, int cy) {
+    const int inward = left ? (x - cx) : (cx - x);
+    return cy - 24 + inward / 3;
 }
 
 inline int BotAngryLidY(int x, int cx, bool left, int cy) {
@@ -1720,44 +1725,6 @@ inline uint16_t PaintGrokGlyphPixel(int x, int y, const uint8_t* alpha) {
     }
     const uint32_t gray = level;
     return Rgb888ToPanel565((gray << 16) | (gray << 8) | gray);
-}
-
-inline bool GrokOuterStrokeAt(int x, int y, const GrokHappyPose& pose) {
-    const int centers_x[2] = {pose.left_x, pose.right_x};
-    const int centers_y[2] = {pose.left_y, pose.right_y};
-    const int scales[2] = {pose.left_scale, pose.right_scale};
-    for (int side = 0; side < 2; ++side) {
-        const int scale = scales[side] > 0 ? scales[side] : 100;
-        const int dx = (x - centers_x[side]) * 100 / scale;
-        const bool outer = side == 0 ? dx <= -16 : dx >= 16;
-        if (!outer) {
-            continue;
-        }
-        if (GrokGlyphAlphaAt(x, y, centers_x[side], centers_y[side], kGrokEyeGlyphAlpha, scale, scale, 0) != 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-inline bool GrokLogoSpikeAt(int x, int y, const GrokHappyPose& pose) {
-    const int centers_x[2] = {pose.left_x, pose.right_x};
-    const int centers_y[2] = {pose.left_y, pose.right_y};
-    const int scales[2] = {pose.left_scale, pose.right_scale};
-    for (int side = 0; side < 2; ++side) {
-        const int scale = scales[side] > 0 ? scales[side] : 100;
-        const int dx = (x - centers_x[side]) * 100 / scale;
-        const int dy = (y - centers_y[side]) * 100 / scale;
-        // Slash of the official glyph runs from lower left to the upper-right tip.
-        const int along = dx - dy;
-        const int across = dx + dy;
-        if (along >= 8 && along <= 78 && across >= -8 && across <= 8 && dy <= -4) {
-            if (GrokGlyphAlphaAt(x, y, centers_x[side], centers_y[side], kGrokEyeGlyphAlpha, scale, scale, 0) != 0) {
-                return true;
-            }
-        }
-    }
-    return false;
 }
 
 inline uint16_t PaintGrokLogoPixel(int x, int y, const GrokHappyPose& pose = GrokHappyPose{}) {
@@ -2830,6 +2797,19 @@ inline void FillGrokSadLid(int* lid, int width, const GrokHappyPose& pose) {
     }
 }
 
+inline void FillGrokAngryLid(int* lid, int width, const GrokHappyPose& pose) {
+    if (lid == nullptr || width <= 0) {
+        return;
+    }
+    const int n = width < 240 ? width : 240;
+    for (int x = 0; x < n; ++x) {
+        const bool left = x < 120;
+        const int cx = left ? pose.left_x : pose.right_x;
+        const int cy = left ? pose.left_y : pose.right_y;
+        lid[x] = GrokAngryLidY(x, cx, left, cy);
+    }
+}
+
 inline int GrokCutLidAt(const int* lid, int width, int x);
 
 inline void DropGrokDetachedCut(uint16_t* dst, int width, int height, const int* lid, int* stack, int stack_cap) {
@@ -2850,7 +2830,7 @@ inline void DropGrokDetachedCut(uint16_t* dst, int width, int height, const int*
                 continue;
             }
             const int i = y * width + x;
-            if (PanelPixelLuma(dst[i]) < 80 || TearPixel(dst[i])) {
+            if (PanelPixelLuma(dst[i]) < 80 || TearPixel(dst[i]) || !FacePixelEyeTone(dst[i])) {
                 continue;
             }
             stack[i] = 1;
@@ -2862,7 +2842,7 @@ inline void DropGrokDetachedCut(uint16_t* dst, int width, int height, const int*
         for (int y = 0; y < height; ++y) {
             for (int x = 0; x < width; ++x) {
                 const int i = y * width + x;
-                if (stack[i] != 0 || PanelPixelLuma(dst[i]) < 80 || TearPixel(dst[i])) {
+                if (stack[i] != 0 || PanelPixelLuma(dst[i]) < 80 || TearPixel(dst[i]) || !FacePixelEyeTone(dst[i])) {
                     continue;
                 }
                 const bool linked = (x > 0 && stack[i - 1] != 0) || (x + 1 < width && stack[i + 1] != 0) ||
@@ -2875,7 +2855,7 @@ inline void DropGrokDetachedCut(uint16_t* dst, int width, int height, const int*
         }
     }
     for (int i = 0; i < n; ++i) {
-        if (PanelPixelLuma(dst[i]) < 80 || TearPixel(dst[i]) || stack[i] != 0) {
+        if (PanelPixelLuma(dst[i]) < 80 || TearPixel(dst[i]) || !FacePixelEyeTone(dst[i]) || stack[i] != 0) {
             continue;
         }
         dst[i] = black;
@@ -2976,8 +2956,11 @@ inline void RecolorGrokFrame(const uint16_t* src, uint16_t* dst, int width, int 
     if (width <= 240) {
         const bool sad_lid = emotion != nullptr &&
                              (std::strcmp(emotion, "sad") == 0 || std::strcmp(emotion, "crying") == 0);
+        const bool angry_lid = emotion != nullptr && std::strcmp(emotion, "angry") == 0;
         if (sad_lid) {
             FillGrokSadLid(lid, width, pose);
+        } else if (angry_lid) {
+            FillGrokAngryLid(lid, width, pose);
         } else {
             MeasureGrokCutLid(src, width, height, lid);
             SmoothGrokCutLid(lid, width);
@@ -3012,8 +2995,7 @@ inline void RecolorGrokFrame(const uint16_t* src, uint16_t* dst, int width, int 
                 if (emotion != nullptr && std::strcmp(emotion, "crying") == 0 && GemiEyeHideContains(x, y) && y < 152) {
                     uint16_t painted = PaintGrokLogoPixel(x, y, pose);
                     const int cut_y = cut ? GrokCutLidAt(lid, width, x) : -1;
-                    if (cut && painted != Rgb888ToPanel565(0x000000) && cut_y >= 0 && y < cut_y &&
-                        !GrokLogoSpikeAt(x, y, pose) && !GrokOuterStrokeAt(x, y, pose)) {
+                    if (cut && painted != Rgb888ToPanel565(0x000000) && cut_y >= 0 && y < cut_y) {
                         painted = Rgb888ToPanel565(0x000000);
                     }
                     dst[i] = painted;
@@ -3032,8 +3014,7 @@ inline void RecolorGrokFrame(const uint16_t* src, uint16_t* dst, int width, int 
             }
             uint16_t painted = PaintGrokLogoPixel(x, y, pose);
             const int cut_y = cut ? GrokCutLidAt(lid, width, x) : -1;
-            if (cut && painted != Rgb888ToPanel565(0x000000) && cut_y >= 0 && y < cut_y && !GrokLogoSpikeAt(x, y, pose) &&
-                !GrokOuterStrokeAt(x, y, pose)) {
+            if (cut && painted != Rgb888ToPanel565(0x000000) && cut_y >= 0 && y < cut_y) {
                 painted = Rgb888ToPanel565(0x000000);
             }
             dst[i] = painted;
@@ -3055,8 +3036,7 @@ inline void RecolorGrokFrame(const uint16_t* src, uint16_t* dst, int width, int 
                 if (emotion != nullptr && std::strcmp(emotion, "crying") == 0 && GemiEyeHideContains(x, y) && y < 152) {
                     uint16_t painted = PaintGrokLogoPixel(x, y, pose);
                     const int cut_y = cut ? GrokCutLidAt(lid, width, x) : -1;
-                    if (cut && painted != Rgb888ToPanel565(0x000000) && cut_y >= 0 && y < cut_y &&
-                        !GrokLogoSpikeAt(x, y, pose) && !GrokOuterStrokeAt(x, y, pose)) {
+                    if (cut && painted != Rgb888ToPanel565(0x000000) && cut_y >= 0 && y < cut_y) {
                         painted = Rgb888ToPanel565(0x000000);
                     }
                     dst[i] = painted;
@@ -3070,7 +3050,8 @@ inline void RecolorGrokFrame(const uint16_t* src, uint16_t* dst, int width, int 
         }
     }
     CleanGrokLooseWhite(dst, width, height, pose, emotion);
-    if (emotion != nullptr && (std::strcmp(emotion, "sad") == 0 || std::strcmp(emotion, "crying") == 0)) {
+    if (emotion != nullptr && (std::strcmp(emotion, "sad") == 0 || std::strcmp(emotion, "crying") == 0 ||
+                               std::strcmp(emotion, "angry") == 0)) {
         DropGrokDetachedCut(dst, width, height, lid, stack, stack_cap);
     }
     if (emotion != nullptr && std::strcmp(emotion, "crying") == 0) {

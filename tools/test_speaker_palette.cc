@@ -854,6 +854,17 @@ int main() {
     Expect(GrokSadLidY(40, 76, true, 120) > GrokSadLidY(100, 76, true, 120) &&
                GrokSadLidY(200, 164, false, 120) > GrokSadLidY(140, 164, false, 120),
            "grok sad lids droop toward the outer corners");
+    Expect(GrokSadLidY(40, 76, true, 120) == BotSadLidY(40, 76, true, 120) &&
+               GrokSadLidY(100, 76, true, 120) == BotSadLidY(100, 76, true, 120) &&
+               GrokSadLidY(200, 164, false, 120) == BotSadLidY(200, 164, false, 120),
+           "grok sad lids use the Original sad angle");
+    Expect(GrokAngryLidY(40, 76, true, 120) < GrokAngryLidY(100, 76, true, 120) &&
+               GrokAngryLidY(200, 164, false, 120) < GrokAngryLidY(140, 164, false, 120),
+           "grok angry lids drop toward the center");
+    Expect(GrokAngryLidY(40, 76, true, 120) == BotAngryLidY(40, 76, true, 120) &&
+               GrokAngryLidY(100, 76, true, 120) == BotAngryLidY(100, 76, true, 120) &&
+               GrokAngryLidY(200, 164, false, 120) == BotAngryLidY(200, 164, false, 120),
+           "grok angry lids use the Original angry angle");
     int logo_pixels = 0;
     for (int i = 0; i < 240 * 240; ++i) {
         if (PanelPixelLuma(dirty_dst[i]) >= 280) {
