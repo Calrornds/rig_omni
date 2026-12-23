@@ -903,6 +903,70 @@ int main() {
     Expect(SameRgb(claude_dst[119 * 240 + 168], 0xFFFFFF), "claude winking paints the right closed line");
     Expect(SameRgb(claude_dst[120 * 240 + 80], 0xFFFFFF), "claude winking keeps the left starburst");
 
+    for (int i = 0; i < 240 * 240; ++i) {
+        claude_src[i] = 0;
+    }
+    const uint16_t kiss_heart = Rgb888ToPanel565(0x8B2038);
+    for (int y = 156; y <= 164; ++y) {
+        for (int x = 166; x <= 174; ++x) {
+            claude_src[y * 240 + x] = kiss_heart;
+        }
+    }
+    RecolorGemiFrame(claude_src, claude_dst, 240, 240, claude, FaceMood::Kiss, true, true, claude_keep, claude_stack,
+                     240 * 240, "kiss");
+    Expect(claude_dst[160 * 240 + 170] == kiss_heart, "claude kiss keeps the red heart");
+
+    for (int i = 0; i < 240 * 240; ++i) {
+        claude_src[i] = 0;
+    }
+    const uint16_t cool_stripe = Rgb888ToPanel565(0xB6B7C0);
+    for (int y = 116; y <= 124; ++y) {
+        for (int x = 66; x <= 74; ++x) {
+            claude_src[y * 240 + x] = cool_stripe;
+        }
+    }
+    RecolorGemiFrame(claude_src, claude_dst, 240, 240, claude, FaceMood::Open, true, true, claude_keep, claude_stack,
+                     240 * 240, "cool");
+    Expect(claude_dst[120 * 240 + 70] == cool_stripe, "claude cool keeps the gray lens stripes");
+
+    for (int i = 0; i < 240 * 240; ++i) {
+        claude_src[i] = 0;
+    }
+    for (int y = 96; y <= 104; ++y) {
+        for (int x = 186; x <= 190; ++x) {
+            claude_src[y * 240 + x] = white;
+        }
+    }
+    RecolorGemiFrame(claude_src, claude_dst, 240, 240, claude, FaceMood::Open, true, true, claude_keep, claude_stack,
+                     240 * 240, "listen");
+    Expect(claude_dst[100 * 240 + 188] == Rgb888ToPanel565(FaceBackgroundRgb(100, 240, claude)),
+           "claude listen drops the original eye rim beside the starburst");
+
+    for (int i = 0; i < 240 * 240; ++i) {
+        claude_src[i] = 0;
+    }
+    for (int x = 64; x <= 78; ++x) {
+        claude_src[71 * 240 + x] = white;
+    }
+    claude_src[50 * 240 + 120] = white;
+    RecolorGemiFrame(claude_src, claude_dst, 240, 240, claude, FaceMood::Confused, true, true, claude_keep, claude_stack,
+                     240 * 240, "confused");
+    Expect(claude_dst[71 * 240 + 70] == Rgb888ToPanel565(FaceBackgroundRgb(71, 240, claude)),
+           "claude confused drops the original eye-top dashes");
+
+    for (int i = 0; i < 240 * 240; ++i) {
+        claude_src[i] = 0;
+    }
+    const uint16_t sleepy_z = Rgb888ToPanel565(0x1A2F4F);
+    for (int y = 76; y <= 84; ++y) {
+        for (int x = 10; x <= 18; ++x) {
+            claude_src[y * 240 + x] = sleepy_z;
+        }
+    }
+    RecolorGemiFrame(claude_src, claude_dst, 240, 240, claude, FaceMood::Sleepy, true, true, claude_keep, claude_stack,
+                     240 * 240, "sleepy");
+    Expect(SameRgb(claude_dst[80 * 240 + 14], 0xFFFFFF), "claude sleepy keeps the full left z");
+
     if (g_failures != 0) {
         std::printf("failures %d\n", g_failures);
         return 1;

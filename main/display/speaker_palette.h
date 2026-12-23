@@ -2429,6 +2429,14 @@ inline bool ClaudeHeartPixel(uint16_t pixel) {
     return r >= 180 && g <= 100 && b <= 120 && r > g + 40;
 }
 
+inline bool ClaudeKissHeartPixel(uint16_t pixel) {
+    int r = 0;
+    int g = 0;
+    int b = 0;
+    PanelPixelRgb(pixel, &r, &g, &b);
+    return r >= 60 && g < 90 && b < 100 && r > g + 20 && r > b + 15;
+}
+
 inline bool ClaudeTearPixel(uint16_t pixel) {
     int r = 0;
     int g = 0;
@@ -2473,10 +2481,23 @@ inline void RecolorClaudeFrame(const uint16_t* src, uint16_t* dst, int width, in
                 dst[y * width + x] = ClaudeOriginalPixel(src[y * width + x], y, height, face);
             }
         }
-        if (emotion != nullptr && std::strcmp(emotion, "sleepy") == 0) {
-            for (int y = 0; y < 78 && y < height; ++y) {
+        if (emotion != nullptr && std::strcmp(emotion, "kiss") == 0) {
+            for (int y = 0; y < height; ++y) {
                 for (int x = 0; x < width; ++x) {
-                    if (PanelPixelLuma(src[y * width + x]) >= 100) {
+                    const int i = y * width + x;
+                    if (ClaudeKissHeartPixel(src[i])) {
+                        dst[i] = src[i];
+                    }
+                }
+            }
+        }
+        if (emotion != nullptr && std::strcmp(emotion, "sleepy") == 0) {
+            for (int y = 0; y < 92 && y < height; ++y) {
+                for (int x = 0; x < width; ++x) {
+                    if (x > 36 && x < 200) {
+                        continue;
+                    }
+                    if (PanelPixelLuma(src[y * width + x]) >= 80) {
                         dst[y * width + x] = Rgb888ToPanel565(0xFFFFFF);
                     }
                 }
@@ -2502,11 +2523,6 @@ inline void RecolorClaudeFrame(const uint16_t* src, uint16_t* dst, int width, in
             }
             if (FacePixelDrawn(pixel) && !FacePixelEyeTone(pixel)) {
                 dst[i] = pixel;
-                continue;
-            }
-            if (emotion != nullptr && std::strcmp(emotion, "listen") == 0 && x >= 188 && FacePixelDrawn(pixel) &&
-                FacePixelEyeTone(pixel) && PanelPixelLuma(pixel) >= 280) {
-                dst[i] = Rgb888ToPanel565(0xFFFFFF);
                 continue;
             }
             dst[i] = Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
@@ -2580,7 +2596,7 @@ inline void RecolorClaudeFrame(const uint16_t* src, uint16_t* dst, int width, in
         for (int y = 0; y < 96 && y < height; ++y) {
             for (int x = 0; x < width; ++x) {
                 const bool mark = (keep != nullptr && keep[y * width + x] != 0) ||
-                                  (y < 72 && FacePixelDrawn(src[y * width + x]) && FacePixelEyeTone(src[y * width + x]) &&
+                                  (y <= 69 && FacePixelDrawn(src[y * width + x]) && FacePixelEyeTone(src[y * width + x]) &&
                                    PanelPixelLuma(src[y * width + x]) >= 280);
                 if (!mark) {
                     continue;
@@ -2619,7 +2635,7 @@ inline void RecolorClaudeFrame(const uint16_t* src, uint16_t* dst, int width, in
             for (int x = 0; x < width; ++x) {
                 const int i = y * width + x;
                 const bool mark = (keep != nullptr && keep[i] != 0) ||
-                                  (y < 72 && FacePixelDrawn(src[i]) && FacePixelEyeTone(src[i]) &&
+                                  (y <= 69 && FacePixelDrawn(src[i]) && FacePixelEyeTone(src[i]) &&
                                    PanelPixelLuma(src[i]) >= 280);
                 if (!mark) {
                     continue;
@@ -2631,7 +2647,7 @@ inline void RecolorClaudeFrame(const uint16_t* src, uint16_t* dst, int width, in
             for (int x = 0; x < width; ++x) {
                 const int i = y * width + x;
                 const bool mark = (keep != nullptr && keep[i] != 0) ||
-                                  (y < 72 && FacePixelDrawn(src[i]) && FacePixelEyeTone(src[i]) &&
+                                  (y <= 69 && FacePixelDrawn(src[i]) && FacePixelEyeTone(src[i]) &&
                                    PanelPixelLuma(src[i]) >= 280);
                 if (!mark) {
                     continue;
@@ -2708,6 +2724,26 @@ inline void RecolorClaudeFrame(const uint16_t* src, uint16_t* dst, int width, in
             for (int x = 0; x < width; ++x) {
                 if (keep[y * width + x] != 0) {
                     dst[y * width + x] = Rgb888ToPanel565(0xFFFFFF);
+                }
+            }
+        }
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const int i = y * width + x;
+                if (keep[i] != 0) {
+                    continue;
+                }
+                uint32_t eye = 0;
+                const bool star =
+                    ((left_open || wink) &&
+                     ClaudeStarburstAt(x, y, pose.left_cx10, pose.left_cy10, pose.left_scale, &eye)) ||
+                    (right_open && ClaudeStarburstAt(x, y, pose.right_cx10, pose.right_cy10, pose.right_scale, &eye));
+                if (star) {
+                    continue;
+                }
+                const uint16_t pixel = src[i];
+                if (FacePixelDrawn(pixel) && FacePixelEyeTone(pixel) && PanelPixelLuma(pixel) >= 280) {
+                    dst[i] = Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
                 }
             }
         }
