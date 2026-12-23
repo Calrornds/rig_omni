@@ -194,23 +194,23 @@ int main() {
     Expect(gemini_spark == RecolorFacePixel(black, 8, 50, 240, gemini, PixelRect{}, PixelRect{}),
            "gemini neutral has no outer sparkle");
 
-    const uint16_t claude_center = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY, 240, claude,
-                                                    PixelRect{}, PixelRect{});
-    const uint16_t claude_ray = RecolorFacePixel(black, kFaceEyeLeftX + kStarburstRadius - 2, kFaceEyeY, 240,
-                                                 claude, PixelRect{}, PixelRect{});
-    const uint16_t claude_gap = RecolorFacePixel(black, kFaceEyeLeftX + 16, kFaceEyeY + 16, 240, claude,
-                                                 PixelRect{}, PixelRect{});
+    const uint16_t claude_center = RecolorFacePixel(black, 80, kFaceEyeY, 240, claude, PixelRect{}, PixelRect{});
+    const uint16_t claude_ray = RecolorFacePixel(black, 80 + kStarburstRadius - 2, kFaceEyeY, 240, claude, PixelRect{},
+                                                 PixelRect{});
+    const uint16_t claude_gap = RecolorFacePixel(black, 80 + 16, kFaceEyeY + 16, 240, claude, PixelRect{}, PixelRect{});
     Expect(SameRgb(claude_center, 0xFFFFFF), "claude starburst center");
     Expect(SameRgb(claude_ray, 0xFFFFFF), "claude starburst ray");
     Expect(SameRgb(claude_gap, 0xD97757), "claude gap stays terracotta");
-    Expect(claude.emotions == EmotionScope::Query && chief.emotions == EmotionScope::Query &&
-               junior.emotions == EmotionScope::Query && bot.emotions == EmotionScope::Query,
-           "claude chief junior and bot stay on query emotions");
-    Expect(gemini.emotions == EmotionScope::Full && nemo.emotions == EmotionScope::Full,
-           "gemini and nemo keep every emotion");
-    Expect(std::strcmp(EmotionForSpeaker(claude, "happy"), "neutral") == 0, "claude maps happy back to neutral");
-    Expect(std::strcmp(EmotionForSpeaker(claude, "cool"), "neutral") == 0, "claude maps cool back to neutral");
-    Expect(std::strcmp(EmotionForSpeaker(claude, "winking"), "neutral") == 0, "claude maps winking back to neutral");
+    Expect(claude.emotions == EmotionScope::Full && gemini.emotions == EmotionScope::Full &&
+               nemo.emotions == EmotionScope::Full,
+           "claude gemini and nemo keep every emotion");
+    Expect(chief.emotions == EmotionScope::Query && junior.emotions == EmotionScope::Query &&
+               bot.emotions == EmotionScope::Query,
+           "chief junior and bot stay on query emotions");
+    Expect(std::strcmp(EmotionForSpeaker(claude, "happy"), "happy") == 0, "claude keeps happy");
+    Expect(std::strcmp(EmotionForSpeaker(claude, "cool"), "cool") == 0, "claude keeps cool");
+    Expect(std::strcmp(EmotionForSpeaker(claude, "winking"), "winking") == 0, "claude keeps winking");
+    Expect(std::strcmp(EmotionForSpeaker(claude, "sad"), "sad") == 0, "claude keeps sad");
     Expect(std::strcmp(EmotionForSpeaker(chief, "cool"), "neutral") == 0, "chief maps cool back to neutral");
     Expect(std::strcmp(EmotionForSpeaker(chief, "winking"), "neutral") == 0 &&
                std::strcmp(EmotionForSpeaker(junior, "winking"), "neutral") == 0 &&
@@ -872,6 +872,36 @@ int main() {
         }
     }
     Expect(logo_pixels > 200, "grok sad still paints the cut logo eyes");
+
+    uint16_t claude_src[240 * 240] = {};
+    uint16_t claude_dst[240 * 240] = {};
+    uint8_t claude_keep[240 * 240] = {};
+    int claude_stack[240 * 240] = {};
+    RecolorGemiFrame(claude_src, claude_dst, 240, 240, claude, FaceMood::Open, true, true, claude_keep, claude_stack,
+                     240 * 240, "neutral");
+    Expect(SameRgb(claude_dst[120 * 240 + 80], 0xFFFFFF) && SameRgb(claude_dst[120 * 240 + 160], 0xFFFFFF),
+           "claude neutral paints starburst centers");
+    Expect(claude_dst[120 * 240 + 8] == Rgb888ToPanel565(FaceBackgroundRgb(120, 240, claude)),
+           "claude neutral keeps terracotta background");
+    for (int y = 70; y <= 100; ++y) {
+        for (int x = 40; x <= 100; ++x) {
+            claude_src[y * 240 + x] = white;
+        }
+    }
+    RecolorGemiFrame(claude_src, claude_dst, 240, 240, claude, FaceMood::Happy, true, true, claude_keep, claude_stack,
+                     240 * 240, "happy");
+    Expect(SameRgb(claude_dst[80 * 240 + 70], 0xFFFFFF), "claude happy keeps the original white arc");
+    Expect(claude_dst[120 * 240 + 80] == Rgb888ToPanel565(FaceBackgroundRgb(120, 240, claude)),
+           "claude happy does not paint a starburst");
+    RecolorGemiFrame(claude_src, claude_dst, 240, 240, claude, FaceMood::Sad, true, true, claude_keep, claude_stack,
+                     240 * 240, "sad");
+    Expect(claude_dst[100 * 240 + 80] == Rgb888ToPanel565(FaceBackgroundRgb(100, 240, claude)),
+           "claude sad cuts the starburst above the lid");
+    Expect(SameRgb(claude_dst[127 * 240 + 80], 0xFFFFFF), "claude sad keeps the starburst below the lid");
+    RecolorGemiFrame(claude_src, claude_dst, 240, 240, claude, FaceMood::Open, true, true, claude_keep, claude_stack,
+                     240 * 240, "winking");
+    Expect(SameRgb(claude_dst[119 * 240 + 168], 0xFFFFFF), "claude winking paints the right closed line");
+    Expect(SameRgb(claude_dst[120 * 240 + 80], 0xFFFFFF), "claude winking keeps the left starburst");
 
     if (g_failures != 0) {
         std::printf("failures %d\n", g_failures);
