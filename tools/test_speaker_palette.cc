@@ -170,7 +170,7 @@ int main() {
     Expect(kFaceEyeLeftX == 76 && kFaceEyeRightX == 164 && kFaceEyeY == 120, "claude eye centers stay put");
     Expect(kGemiEyeLeftX == 71 && kGemiEyeRightX == 168 && kAnimeEyeRx == 43 && kAnimeEyeRy == 58,
            "gemini anime eyes match the design size");
-    const uint16_t gemini_sclera = RecolorFacePixel(black, kGemiEyeLeftX + 36, kGemiEyeY, 240, gemini,
+    const uint16_t gemini_sclera = RecolorFacePixel(black, kGemiEyeLeftX + 41, kGemiEyeY, 240, gemini,
                                                     PixelRect{}, PixelRect{});
     const uint16_t gemini_pupil = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY + 2, 240, gemini,
                                                    PixelRect{}, PixelRect{});
@@ -191,7 +191,8 @@ int main() {
                                                    PixelRect{}, PixelRect{}, FaceMood::Happy);
     Expect(SameRgb(gemini_happy, 0xFFFFFF), "gemini happy arc is white");
     const uint16_t gemini_spark = RecolorFacePixel(black, 22, 50, 240, gemini, PixelRect{}, PixelRect{});
-    Expect(SameRgb(gemini_spark, 0xFFFFFF), "gemini sparkle is white");
+    Expect(gemini_spark == RecolorFacePixel(black, 8, 50, 240, gemini, PixelRect{}, PixelRect{}),
+           "gemini neutral has no outer sparkle");
 
     const uint16_t claude_center = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY, 240, claude,
                                                     PixelRect{}, PixelRect{});
@@ -304,6 +305,7 @@ int main() {
            "bot listen hides the original outer ring");
     Expect(SameRgb(listen_dst[78 * 240 + 220], 0xFFFFFF), "bot listen keeps the waves");
     Expect(SameRgb(listen_dst[kFaceEyeY * 240 + kFaceEyeLeftX], 0xFFFFFF), "bot listen keeps the white pill");
+    Expect(SameRgb(listen_dst[kFaceEyeY * 240 + 140], 0xFFFFFF), "bot listen makes the right pill larger");
     Expect(FaceAccessoryPixel(wave, 24, 120) && !FaceAccessoryPixel(wave, 40, 120),
            "puppy eye whites stay inside the eye mask");
     Expect(FaceMoodFromEmotion("happy") == FaceMood::Happy, "happy emotion maps");
@@ -324,14 +326,14 @@ int main() {
                                                      PixelRect{}, FaceMood::Sad);
     const uint16_t gemini_sad_low = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY + 28, 240, gemini, PixelRect{},
                                                      PixelRect{}, FaceMood::Sad);
-    const uint16_t gemini_shy_top = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY - 16, 240, gemini, PixelRect{},
+    const uint16_t gemini_shy_top = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY - 24, 240, gemini, PixelRect{},
                                                      PixelRect{}, FaceMood::Shy);
-    const uint16_t gemini_shy_low = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY + 24, 240, gemini, PixelRect{},
+    const uint16_t gemini_shy_low = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY + 16, 240, gemini, PixelRect{},
                                                      PixelRect{}, FaceMood::Shy);
     Expect(gemini_sad_top == RecolorFacePixel(black, 8, kFaceEyeY - 28, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Sad),
            "gemini sad lid covers the top of the eye");
     Expect(gemini_sad_low != gemini_sad_top, "gemini sad eye stays visible below the lid");
-    Expect(gemini_shy_top == RecolorFacePixel(black, 8, kFaceEyeY - 16, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Shy),
+    Expect(gemini_shy_top == RecolorFacePixel(black, 8, kFaceEyeY - 24, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Shy),
            "gemini embarrassed lid covers the top of the eye");
     Expect(gemini_shy_low != gemini_shy_top, "gemini embarrassed eye stays visible below the lid");
     Expect(SadLidY(kGemiEyeLeftX - 24, kGemiEyeLeftX, true) > SadLidY(kGemiEyeLeftX + 24, kGemiEyeLeftX, true) &&
@@ -345,15 +347,28 @@ int main() {
     const uint16_t gemini_confused_right = RecolorFacePixel(black, kGemiEyeRightX, kGemiEyeY, 240, gemini, PixelRect{},
                                                             PixelRect{}, FaceMood::Confused);
     Expect(gemini_confused_left != gemini_confused_right, "gemini confused keeps the left eye open and the right lid down");
-    const uint16_t gemini_kiss_left = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY - 62, 240, gemini, PixelRect{},
-                                                       PixelRect{}, FaceMood::Kiss);
-    const uint16_t gemini_kiss_right = RecolorFacePixel(black, kGemiEyeRightX, kGemiEyeY - 62, 240, gemini, PixelRect{},
-                                                        PixelRect{}, FaceMood::Kiss);
+    const GemiEyePose kiss_pose = GemiEyePoseFor("kiss");
+    const uint16_t gemini_kiss_left = RecolorFacePixel(black, kGemiEyeLeftX, kGemiEyeY - 35, 240, gemini, PixelRect{},
+                                                       PixelRect{}, FaceMood::Kiss, true, true, true, false, false,
+                                                       nullptr, false, false, false, GrokHappyPose{}, kiss_pose);
+    const uint16_t gemini_kiss_right = RecolorFacePixel(black, kGemiEyeRightX, kGemiEyeY - 35, 240, gemini, PixelRect{},
+                                                        PixelRect{}, FaceMood::Kiss, true, true, true, false, false,
+                                                        nullptr, false, false, false, GrokHappyPose{}, kiss_pose);
     Expect(SameRgb(gemini_kiss_left, 0xFFFFFF), "gemini kiss keeps the left happy arc");
     Expect(SameRgb(gemini_kiss_right, 0xFFFFFF), "gemini kiss keeps the right happy arc");
+    Expect(kiss_pose.arc_drop == 34 && kiss_pose.arc_thick == 10, "gemini kiss uses the lower v4 arc");
 
     Expect(GrokShowsLogoEyes("neutral") && GrokShowsLogoEyes(nullptr) && GrokShowsLogoEyes(""),
            "grok logo eyes in neutral");
+    GrokHappyPose listen_pose;
+    ApplyGrokEmotionPose(&listen_pose, "listen");
+    Expect(listen_pose.left_scale == 90 && listen_pose.right_scale == 108 && listen_pose.left_x == kGrokEyeGlyphLeftX &&
+               listen_pose.right_x == kGrokEyeGlyphRightX && listen_pose.left_y == kGrokEyeGlyphY &&
+               listen_pose.right_y == kGrokEyeGlyphY,
+           "grok listen keeps the v4 logo scales and centers");
+    GrokHappyPose confused_pose;
+    ApplyGrokEmotionPose(&confused_pose, "confused");
+    Expect(confused_pose.left_rot == -14 && confused_pose.right_rot == 0, "grok confused keeps the v4 logo tilt");
     Expect(GrokShowsLogoEyes("listen") && GrokShowsLogoEyes("thinking") && GrokShowsLogoEyes("sad") &&
                GrokShowsLogoEyes("loving") && !GrokShowsLogoEyes("happy") && !GrokShowsLogoEyes("cool") &&
                !GrokShowsLogoEyes("winking"),

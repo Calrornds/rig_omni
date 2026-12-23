@@ -785,13 +785,24 @@ struct GemiEyePose {
     int right_rise = kGemiHappyRise;
     int left_scale = 100;
     int right_scale = 100;
+    int arc_drop = 0;
+    int arc_thick = 10;
 };
+
+inline bool GemiUsesLowHappyArc(const char* emotion) {
+    return emotion != nullptr && (std::strcmp(emotion, "confident") == 0 || std::strcmp(emotion, "delicious") == 0 ||
+                                  std::strcmp(emotion, "kiss") == 0 || std::strcmp(emotion, "relaxed") == 0);
+}
 
 inline GemiEyePose GemiEyePoseFor(const char* emotion) {
     GemiEyePose pose;
     if (emotion != nullptr && std::strcmp(emotion, "laughing") == 0) {
         pose.left_rise = kGemiLaughRise;
         pose.right_rise = kGemiLaughRise;
+    }
+    if (GemiUsesLowHappyArc(emotion)) {
+        pose.arc_drop = 34;
+        pose.arc_thick = 10;
     }
     return pose;
 }
@@ -835,15 +846,16 @@ inline bool NearQuadStroke(int x, int y, int x0, int y0, int x1, int y1, int x2,
     return false;
 }
 
-inline bool HappyArcAt(int x, int y, int cx, int cy, int rise = kGemiHappyRise, int scale = 100) {
+inline bool HappyArcAt(int x, int y, int cx, int cy, int rise = kGemiHappyRise, int scale = 100, int arc_drop = 0,
+                      int arc_thick = 10) {
     if (scale <= 0) {
         scale = 100;
     }
-    const int drop = kGemiHappyRise - rise;
+    const int drop = kGemiHappyRise - rise + arc_drop;
     const int half = 48 * scale / 100;
     const int top = cy - 86 * scale / 100 + drop;
-    const int bot = cy + 10 * scale / 100 + drop;
-    const int thick = 10 * scale / 100;
+    const int bot = cy + 10 * scale / 100 + (arc_drop > 0 ? 8 : drop);
+    const int thick = arc_thick * scale / 100;
     return NearCubicStroke(x, y, cx - half, bot, cx - half, top, cx + half, top, cx + half, bot, thick > 0 ? thick : 1);
 }
 
@@ -973,9 +985,9 @@ inline bool AnimeOpenEyeRgb(int x, int y, int cx, int cy, bool sleepy, uint32_t*
         return false;
     }
     *rgb = 0xFFFFFF;
-    const int iris_rx = (sleepy ? 24 : 30) * scale / 100;
-    const int iris_ry = (sleepy ? 25 : 38) * scale / 100;
-    const int iris_cy = eye_cy + 2;
+    const int iris_rx = (sleepy ? 30 : 38) * scale / 100;
+    const int iris_ry = (sleepy ? 32 : 53) * scale / 100;
+    const int iris_cy = eye_cy + 1;
     if (!InOval(x, y, cx, iris_cy, iris_rx, iris_ry)) {
         return true;
     }
@@ -985,14 +997,14 @@ inline bool AnimeOpenEyeRgb(int x, int y, int cx, int cy, bool sleepy, uint32_t*
     if (y >= iris_cy + iris_ry / 4) {
         *rgb = 0xF472B6;
     }
-    if (InOval(x, y, cx, iris_cy + 3, (sleepy ? 11 : 15) * scale / 100, (sleepy ? 13 : 20) * scale / 100)) {
+    if (InOval(x, y, cx, iris_cy + 4, (sleepy ? 13 : 18) * scale / 100, (sleepy ? 15 : 26) * scale / 100)) {
         *rgb = 0x12062E;
     }
-    if (InCircle(x, y, cx - 13 * scale / 100, iris_cy - 15 * scale / 100, 9 * scale / 100) ||
-        InCircle(x, y, cx + 12 * scale / 100, iris_cy - 8 * scale / 100, 5 * scale / 100) ||
-        InCircle(x, y, cx - 5 * scale / 100, iris_cy + 13 * scale / 100, 4 * scale / 100) ||
-        InCircle(x, y, cx + 8 * scale / 100, iris_cy + 10 * scale / 100, 3 * scale / 100) ||
-        InCircle(x, y, cx - 16 * scale / 100, iris_cy + 3 * scale / 100, 3 * scale / 100)) {
+    if (InCircle(x, y, cx - 16 * scale / 100, iris_cy - 20 * scale / 100, 11 * scale / 100) ||
+        InCircle(x, y, cx + 14 * scale / 100, iris_cy - 10 * scale / 100, 6 * scale / 100) ||
+        InCircle(x, y, cx - 6 * scale / 100, iris_cy + 16 * scale / 100, 5 * scale / 100) ||
+        InCircle(x, y, cx + 10 * scale / 100, iris_cy + 12 * scale / 100, 4 * scale / 100) ||
+        InCircle(x, y, cx - 18 * scale / 100, iris_cy + 4 * scale / 100, 3 * scale / 100)) {
         *rgb = 0xFFFFFF;
     }
     return true;
@@ -1051,14 +1063,14 @@ inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, b
         const int cy = anime ? kGemiEyeY : kFaceEyeY;
         int scale = scales[i];
         if (mood == FaceMood::Happy && face.eyes != EyeStyle::Starburst) {
-            if (HappyArcAt(x, y, cx, cy, rises[i], scale)) {
+            if (HappyArcAt(x, y, cx, cy, rises[i], scale, gemi_pose.arc_drop, gemi_pose.arc_thick)) {
                 *rgb = 0xFFFFFF;
                 return true;
             }
             continue;
         }
         if (mood == FaceMood::Kiss && face.eyes == EyeStyle::Anime) {
-            if (HappyArcAt(x, y, cx, cy, rises[i], scale)) {
+            if (HappyArcAt(x, y, cx, cy, rises[i], scale, gemi_pose.arc_drop, gemi_pose.arc_thick)) {
                 *rgb = 0xFFFFFF;
                 return true;
             }
@@ -1095,7 +1107,11 @@ inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, b
                 continue;
             }
             if (mood == FaceMood::Shy) {
-                if (AnimeLidEyeRgb(x, y, cx, cy, cy - 12, rgb, scale)) {
+                const int shy_cy = cy - 4;
+                if (!InOval(x, y, cx, shy_cy, 44 * scale / 100, 35 * scale / 100)) {
+                    continue;
+                }
+                if (AnimeLidEyeRgb(x, y, cx, shy_cy, shy_cy - 14, rgb, scale)) {
                     return true;
                 }
                 continue;
@@ -1115,22 +1131,8 @@ inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, b
             }
         }
     }
-    if (mood == FaceMood::Happy) {
-        if (face.eyes == EyeStyle::Anime) {
-            if (SparkleAt(x, y, 24, 52) || SparkleAt(x, y, 216, 52) || SparkleAt(x, y, 120, 48) ||
-                SparkleAt(x, y, 22, 168) || SparkleAt(x, y, 218, 168)) {
-                *rgb = 0xFFFFFF;
-                return true;
-            }
-        } else if (face.eyes == EyeStyle::Starburst) {
-            if (SparkleAt(x, y, 38, 80) || SparkleAt(x, y, 202, 80)) {
-                *rgb = 0xFFFFFF;
-                return true;
-            }
-        }
-    } else if (face.eyes == EyeStyle::Anime && mood != FaceMood::Sleepy && mood != FaceMood::Kiss && left_open &&
-               right_open) {
-        if (SparkleAt(x, y, 22, 50) || SparkleAt(x, y, 218, 50)) {
+    if (mood == FaceMood::Happy && face.eyes == EyeStyle::Starburst) {
+        if (SparkleAt(x, y, 38, 80) || SparkleAt(x, y, 202, 80)) {
             *rgb = 0xFFFFFF;
             return true;
         }
@@ -1235,8 +1237,22 @@ inline void ApplyGrokEmotionPose(GrokHappyPose* pose, const char* emotion) {
         pose->right_rot = -48;
         return;
     }
+    if (std::strcmp(emotion, "listen") == 0) {
+        pose->left_x = kGrokEyeGlyphLeftX;
+        pose->right_x = kGrokEyeGlyphRightX;
+        pose->left_y = kGrokEyeGlyphY;
+        pose->right_y = kGrokEyeGlyphY;
+        pose->left_scale = 90;
+        pose->right_scale = 108;
+        pose->left_scale_y = 90;
+        pose->right_scale_y = 108;
+        pose->left_rot = 0;
+        pose->right_rot = 0;
+        return;
+    }
     if (std::strcmp(emotion, "confused") == 0) {
-        pose->left_rot = -42;
+        pose->left_rot = -14;
+        pose->right_rot = 0;
         return;
     }
     if (std::strcmp(emotion, "sleepy") == 0) {
@@ -1828,6 +1844,7 @@ inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const S
     return Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
 }
 
+inline void PaintListenRightEye(uint16_t* dst, int width, int height, const SpeakerFace& face);
 inline void RaiseConfusedLeftMarks(const uint16_t* src, uint16_t* dst, int width, int height, const SpeakerFace& face,
                                   const char* emotion, const uint8_t* keep, const FaceEyeGeom& geom);
 
@@ -1897,6 +1914,31 @@ inline void RecolorGemiFrame(const uint16_t* src, uint16_t* dst, int width, int 
         }
     }
     RaiseConfusedLeftMarks(src, dst, width, height, face, emotion, keep, geom);
+    if (emotion != nullptr && std::strcmp(emotion, "listen") == 0) {
+        PaintListenRightEye(dst, width, height, face);
+    }
+}
+
+inline void PaintListenRightEye(uint16_t* dst, int width, int height, const SpeakerFace& face) {
+    if (dst == nullptr || width <= 0 || height <= 0) {
+        return;
+    }
+    const int scale = face.eyes == EyeStyle::Starburst ? 118 : 116;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 120; x < width; ++x) {
+            uint32_t eye = 0;
+            bool hit = false;
+            if (face.eyes == EyeStyle::Starburst) {
+                hit = StarburstOpenEyeRgb(x, y, kFaceEyeRightX, kFaceEyeY, false, &eye, scale);
+            } else if (face.eyes == EyeStyle::Standard) {
+                hit = PillEyeAt(x, y, kFaceEyeRightX, kFaceEyeY, scale);
+                eye = face.foreground;
+            }
+            if (hit) {
+                dst[y * width + x] = Rgb888ToPanel565(eye);
+            }
+        }
+    }
 }
 
 inline void RaiseConfusedLeftMarks(const uint16_t* src, uint16_t* dst, int width, int height, const SpeakerFace& face,
@@ -1931,40 +1973,54 @@ inline void RaiseConfusedLeftMarks(const uint16_t* src, uint16_t* dst, int width
             }
         }
     }
-    if (count < 8 || max_y < eye_top - 2) {
+    if (count >= 8 && max_y >= eye_top - 2) {
+        int shift = max_y - (eye_top - 4);
+        if (shift < 8) {
+            shift = 8;
+        }
+        if (shift > 24) {
+            shift = 24;
+        }
+        if (min_y - shift < 8) {
+            shift = min_y - 8;
+        }
+        if (shift > 0) {
+            for (int y = min_y; y <= max_y; ++y) {
+                for (int x = min_x; x <= max_x; ++x) {
+                    if (keep[y * width + x] == 0) {
+                        continue;
+                    }
+                    dst[y * width + x] = Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+                }
+            }
+            for (int y = min_y; y <= max_y; ++y) {
+                for (int x = min_x; x <= max_x; ++x) {
+                    if (keep[y * width + x] == 0) {
+                        continue;
+                    }
+                    const int ny = y - shift;
+                    if (ny < 0) {
+                        continue;
+                    }
+                    dst[ny * width + x] = RecolorAccessoryPixel(src[y * width + x], face);
+                }
+            }
+        }
+    }
+    if (face.eyes != EyeStyle::Standard) {
         return;
     }
-    int shift = max_y - (eye_top - 4);
-    if (shift < 8) {
-        shift = 8;
-    }
-    if (shift > 24) {
-        shift = 24;
-    }
-    if (min_y - shift < 8) {
-        shift = min_y - 8;
-    }
-    if (shift <= 0) {
-        return;
-    }
-    for (int y = min_y; y <= max_y; ++y) {
-        for (int x = min_x; x <= max_x; ++x) {
-            if (keep[y * width + x] == 0) {
+    const uint16_t white = Rgb888ToPanel565(0xFFFFFF);
+    for (int y = 0; y < eye_top && y < height; ++y) {
+        for (int x = 0; x < 100 && x < width; ++x) {
+            if (!FacePixelDrawn(src[y * width + x]) || PanelPixelLuma(src[y * width + x]) < 280) {
                 continue;
             }
             dst[y * width + x] = Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
-        }
-    }
-    for (int y = min_y; y <= max_y; ++y) {
-        for (int x = min_x; x <= max_x; ++x) {
-            if (keep[y * width + x] == 0) {
-                continue;
+            const int ny = y - 25;
+            if (ny >= 0) {
+                dst[ny * width + x] = white;
             }
-            const int ny = y - shift;
-            if (ny < 0) {
-                continue;
-            }
-            dst[ny * width + x] = RecolorAccessoryPixel(src[y * width + x], face);
         }
     }
 }
@@ -2055,6 +2111,9 @@ inline void RecolorBotFrame(const uint16_t* src, uint16_t* dst, int width, int h
         }
     }
     RaiseConfusedLeftMarks(src, dst, width, height, face, emotion, keep, geom);
+    if (emotion != nullptr && std::strcmp(emotion, "listen") == 0) {
+        PaintListenRightEye(dst, width, height, face);
+    }
 }
 
 inline void MeasureGrokCutLid(const uint16_t* src, int width, int height, int* lid) {
@@ -2187,7 +2246,11 @@ inline void RecolorGrokFrame(const uint16_t* src, uint16_t* dst, int width, int 
                 continue;
             }
             if (!FacePixelEyeTone(pixel) && FacePixelDrawn(pixel)) {
-                dst[i] = pixel;
+                if (emotion != nullptr && std::strcmp(emotion, "crying") == 0 && GemiEyeHideContains(x, y) && y < 152) {
+                    dst[i] = PaintGrokLogoPixel(x, y, pose);
+                } else {
+                    dst[i] = pixel;
+                }
                 continue;
             }
             if (FaceColorOrWhiteAccessory(pixel, x, y) && !GemiEyeHideContains(x, y)) {
@@ -2218,7 +2281,11 @@ inline void RecolorGrokFrame(const uint16_t* src, uint16_t* dst, int width, int 
                 continue;
             }
             if (!FacePixelEyeTone(pixel) && FacePixelDrawn(pixel)) {
-                dst[i] = pixel;
+                if (emotion != nullptr && std::strcmp(emotion, "crying") == 0 && GemiEyeHideContains(x, y) && y < 152) {
+                    dst[i] = PaintGrokLogoPixel(x, y, pose);
+                } else {
+                    dst[i] = pixel;
+                }
                 if (emotion != nullptr && std::strcmp(emotion, "sleepy") == 0 && y < 100) {
                     dst[i] = Rgb888ToPanel565(0xFFFFFF);
                 }
