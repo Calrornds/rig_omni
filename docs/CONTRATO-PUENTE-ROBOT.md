@@ -39,7 +39,7 @@ Valores de `speaker`, exactos, en minúsculas: `grok`, `gemini`, `claude`, `bot`
 
 Ningún otro campo forma parte del contrato. El puente no manda los hex de las paletas fijas. Solo manda `accent` cuando `speaker` es `bot`. El firmware aplica estas paletas en los ojos y la cara de EmoteDisplay sobre el GC9A01. Los colores se distinguen entre sí.
 
-- `grok`: única cara negra `#000000`. En `neutral`, `listen` y `thinking` dibuja dos glyphs blancos del logo de Grok. En feliz y el resto de emociones deja los ojos estándar del Puppy sin recolorar.
+- `grok`: única cara negra `#000000` en todas las emociones. En `neutral`, `listen` y `thinking` dibuja dos glyphs blancos del logo de Grok. En el resto de emociones conserva la forma estándar del Puppy en blanco.
 - `gemini`: degradado vertical `#3B1278` → `#D92B8A` y ojos anime.
 - `claude`: fondo terracota `#D97757` y ojos blancos en asterisco.
 - `bot`: fondo sólido del `accent` y ojos blancos `#FFFFFF`.

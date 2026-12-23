@@ -140,16 +140,13 @@ static void PublishGrokLogo(bool show) {
 }
 
 static void SampleEyeOpenness(uint16_t src, int x, int y) {
-    if (AbsInt(y - kFaceEyeY) > 2) {
-        return;
-    }
     if (PanelPixelLuma(src) < 280) {
         return;
     }
-    if (AbsInt(x - kFaceEyeLeftX) <= 8) {
+    if (EyeSampleContains(x, y, true)) {
         s_left_eye_bright += 1;
     }
-    if (AbsInt(x - kFaceEyeRightX) <= 8) {
+    if (EyeSampleContains(x, y, false)) {
         s_right_eye_bright += 1;
     }
 }
@@ -165,8 +162,8 @@ static void RecolorFlush(uint16_t* pixels, int width, int rows, int x_start, int
             s_left_eye_open.store(1, std::memory_order_release);
             s_right_eye_open.store(1, std::memory_order_release);
         } else {
-            s_left_eye_open.store(s_left_eye_bright >= 3 ? 1 : 0, std::memory_order_release);
-            s_right_eye_open.store(s_right_eye_bright >= 3 ? 1 : 0, std::memory_order_release);
+            s_left_eye_open.store(EyeOpenFromBrightCount(s_left_eye_bright) ? 1 : 0, std::memory_order_release);
+            s_right_eye_open.store(EyeOpenFromBrightCount(s_right_eye_bright) ? 1 : 0, std::memory_order_release);
         }
         s_left_eye_bright = 0;
         s_right_eye_bright = 0;

@@ -166,14 +166,24 @@ int main() {
     Expect(RecolorFacePixel(photo_mid, 8, 180, 240, nemo, full, badge) == photo_mid,
            "full preview keeps the photo under the palette");
 
-    const uint16_t gemini_sclera = RecolorFacePixel(black, kFaceEyeLeftX + 34, kFaceEyeY, 240, gemini,
+    Expect(kFaceEyeLeftX == 76 && kFaceEyeRightX == 164 && kFaceEyeY == 120, "gemini and claude eye centers");
+    const uint16_t gemini_sclera = RecolorFacePixel(black, kFaceEyeLeftX + 26, kFaceEyeY, 240, gemini,
                                                     PixelRect{}, PixelRect{});
     const uint16_t gemini_pupil = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY + 2, 240, gemini,
                                                    PixelRect{}, PixelRect{});
     const uint16_t gemini_ground = RecolorFacePixel(black, 8, 180, 240, gemini, PixelRect{}, PixelRect{});
+    const uint16_t gemini_tall = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY + 40, 240, gemini,
+                                                  PixelRect{}, PixelRect{});
+    const uint16_t gemini_wide = RecolorFacePixel(black, kFaceEyeLeftX + 40, kFaceEyeY, 240, gemini,
+                                                  PixelRect{}, PixelRect{});
     Expect(SameRgb(gemini_sclera, 0xFFFFFF), "gemini anime sclera is white");
     Expect(SameRgb(gemini_pupil, 0x12062E), "gemini anime pupil");
     Expect(gemini_ground != gemini_sclera, "gemini eye stands off background");
+    Expect(gemini_tall != gemini_ground, "gemini anime eye is a tall oval");
+    Expect(gemini_wide == RecolorFacePixel(black, 8, kFaceEyeY, 240, gemini, PixelRect{}, PixelRect{}),
+           "gemini anime eye is narrower than it is tall");
+    Expect(EyeOpenFromBrightCount(2800) && !EyeOpenFromBrightCount(80), "eaf blink follows sclera area");
+    Expect(EyeSampleContains(76, 120, true) && EyeSampleContains(164, 120, false), "blink samples the eaf eye boxes");
     const uint16_t gemini_happy = RecolorFacePixel(black, kFaceEyeLeftX, kFaceEyeY - 29, 240, gemini,
                                                    PixelRect{}, PixelRect{}, FaceMood::Happy);
     Expect(SameRgb(gemini_happy, 0xFFFFFF), "gemini happy arc is white");
@@ -222,9 +232,13 @@ int main() {
     Expect(SameRgb(grok_left, 0xFFFFFF) && SameRgb(grok_right, 0xFFFFFF), "grok logo eyes are white");
     Expect(SameRgb(grok_hole, 0x000000) && SameRgb(grok_ground, 0x000000), "grok logo face stays black");
     Expect(grok.background != 0x0077FF && grok.background != 0xFF6A00, "grok face is not blue or orange");
-    const uint16_t grok_happy_eye = RecolorFacePixel(white, left_origin_x + opaque_x, glyph_origin_y + opaque_y, 240,
-                                                     grok, PixelRect{}, PixelRect{}, FaceMood::Happy, true, true, false);
-    Expect(grok_happy_eye == white, "grok happy leaves standard eye pixel");
+    const uint16_t navy = Rgb888ToPanel565(0x0C102C);
+    const uint16_t grok_happy_eye = RecolorFacePixel(white, 76, 120, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Happy,
+                                                     true, true, false);
+    const uint16_t grok_happy_bg = RecolorFacePixel(navy, 8, 180, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Happy,
+                                                    true, true, false);
+    Expect(SameRgb(grok_happy_eye, 0xFFFFFF), "grok happy keeps the puppy eye shape in white");
+    Expect(SameRgb(grok_happy_bg, 0x000000), "grok happy face stays black");
     Expect(RecolorFacePixel(photo_dark, left_origin_x + opaque_x, glyph_origin_y + opaque_y, 240, grok, full,
                             PixelRect{}) == photo_dark,
            "grok preview keeps photo pixel");

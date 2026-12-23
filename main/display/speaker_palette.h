@@ -214,11 +214,33 @@ inline uint16_t RecolorPixel(uint16_t src, int y, int height, const SpeakerFace&
     return Rgb888ToPanel565(bright ? face.foreground : ground);
 }
 
-constexpr int kFaceEyeLeftX = 70;
-constexpr int kFaceEyeRightX = 168;
-constexpr int kFaceEyeY = 112;
-constexpr int kAnimeEyeRadius = 40;
+constexpr int kFaceEyeLeftX = 76;
+constexpr int kFaceEyeRightX = 164;
+constexpr int kFaceEyeY = 120;
+constexpr int kAnimeEyeRx = 32;
+constexpr int kAnimeEyeRy = 46;
 constexpr int kStarburstRadius = 34;
+constexpr int kEyeSampleLeftX0 = 28;
+constexpr int kEyeSampleLeftX1 = 112;
+constexpr int kEyeSampleRightX0 = 128;
+constexpr int kEyeSampleRightX1 = 212;
+constexpr int kEyeSampleY0 = 58;
+constexpr int kEyeSampleY1 = 168;
+constexpr int kEyeOpenBrightMin = 200;
+
+inline bool EyeSampleContains(int x, int y, bool left) {
+    if (y < kEyeSampleY0 || y > kEyeSampleY1) {
+        return false;
+    }
+    if (left) {
+        return x >= kEyeSampleLeftX0 && x <= kEyeSampleLeftX1;
+    }
+    return x >= kEyeSampleRightX0 && x <= kEyeSampleRightX1;
+}
+
+inline bool EyeOpenFromBrightCount(int bright_count) {
+    return bright_count >= kEyeOpenBrightMin;
+}
 
 inline int Dist2(int x0, int y0, int x1, int y1) {
     const int dx = x0 - x1;
@@ -228,6 +250,15 @@ inline int Dist2(int x0, int y0, int x1, int y1) {
 
 inline bool InCircle(int x, int y, int cx, int cy, int radius) {
     return Dist2(x, y, cx, cy) <= radius * radius;
+}
+
+inline bool InOval(int x, int y, int cx, int cy, int rx, int ry) {
+    if (rx <= 0 || ry <= 0) {
+        return false;
+    }
+    const int dx = x - cx;
+    const int dy = y - cy;
+    return dx * dx * ry * ry + dy * dy * rx * rx <= rx * rx * ry * ry;
 }
 
 inline int AbsInt(int value) {
@@ -280,29 +311,31 @@ inline bool ClosedLidAt(int x, int y, int cx, int cy) {
 }
 
 inline bool AnimeOpenEyeRgb(int x, int y, int cx, int cy, bool sleepy, uint32_t* rgb) {
-    const int lid = sleepy ? 16 : 0;
-    if (y < cy - kAnimeEyeRadius + lid) {
-        return false;
-    }
-    if (!InCircle(x, y, cx, cy, kAnimeEyeRadius)) {
+    const int rx = kAnimeEyeRx;
+    const int ry = sleepy ? 30 : kAnimeEyeRy;
+    const int eye_cy = sleepy ? cy + 8 : cy;
+    if (!InOval(x, y, cx, eye_cy, rx, ry)) {
         return false;
     }
     *rgb = 0xFFFFFF;
-    const int iris_r = sleepy ? 22 : 28;
-    if (!InCircle(x, y, cx, cy + (sleepy ? 4 : 0), iris_r)) {
+    const int iris_rx = sleepy ? 18 : 22;
+    const int iris_ry = sleepy ? 20 : 30;
+    const int iris_cy = eye_cy + (sleepy ? 2 : 2);
+    if (!InOval(x, y, cx, iris_cy, iris_rx, iris_ry)) {
         return true;
     }
-    const int iris_top = cy - iris_r;
-    const int iris_span = iris_r * 2 > 0 ? iris_r * 2 : 1;
+    const int iris_top = iris_cy - iris_ry;
+    const int iris_span = iris_ry * 2 > 0 ? iris_ry * 2 : 1;
     *rgb = MixRgb(0x1E0B4B, 0xC084FC, y - iris_top, iris_span);
-    if (y >= cy + iris_r / 3 && InCircle(x, y, cx, cy + (sleepy ? 4 : 0), iris_r)) {
+    if (y >= iris_cy + iris_ry / 4) {
         *rgb = 0xF472B6;
     }
-    if (InCircle(x, y, cx, cy + (sleepy ? 6 : 2), sleepy ? 8 : 12)) {
+    if (InOval(x, y, cx, iris_cy + 2, sleepy ? 8 : 11, sleepy ? 10 : 16)) {
         *rgb = 0x12062E;
     }
-    if (InCircle(x, y, cx - 10, cy - 10, 6) || InCircle(x, y, cx + 8, cy - 4, 3) ||
-        InCircle(x, y, cx - 3, cy + 8, 2)) {
+    if (InCircle(x, y, cx - 10, iris_cy - 12, 7) || InCircle(x, y, cx + 9, iris_cy - 6, 4) ||
+        InCircle(x, y, cx - 4, iris_cy + 10, 3) || InCircle(x, y, cx + 6, iris_cy + 8, 2) ||
+        InCircle(x, y, cx - 12, iris_cy + 2, 2)) {
         *rgb = 0xFFFFFF;
     }
     return true;
@@ -417,10 +450,11 @@ inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const S
         return src;
     }
     if (face.eyes == EyeStyle::GrokLogo) {
-        if (!grok_logo) {
-            return src;
+        if (grok_logo) {
+            return PaintGrokLogoPixel(x, y);
         }
-        return PaintGrokLogoPixel(x, y);
+        const bool bright = PanelPixelLuma(src) >= 280;
+        return Rgb888ToPanel565(bright ? 0xFFFFFF : 0x000000);
     }
     if (face.eyes == EyeStyle::Standard) {
         return RecolorPixel(src, y, height, face);
