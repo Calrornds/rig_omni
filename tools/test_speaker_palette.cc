@@ -161,7 +161,8 @@ int main() {
            "gemini leaves CAM green");
     Expect(RecolorFacePixel(cam_white, badge.x + 20, badge.y + 8, 240, claude, PixelRect{}, badge) == cam_white,
            "claude leaves CAM text");
-    Expect(RecolorFacePixel(photo_dark, 20, 120, 240, nemo, PixelRect{}, badge) == RecolorPixel(photo_dark, 120, 240, nemo),
+    const uint16_t navy_face = Rgb888ToPanel565(0x0C102C);
+    Expect(RecolorFacePixel(navy_face, 20, 120, 240, nemo, PixelRect{}, badge) == RecolorPixel(navy_face, 120, 240, nemo),
            "face outside badge still recolors");
     Expect(RecolorFacePixel(photo_mid, 8, 180, 240, nemo, full, badge) == photo_mid,
            "full preview keeps the photo under the palette");
@@ -364,6 +365,26 @@ int main() {
                                                    true, true, false);
     Expect(SameRgb(grok_sad_bg, 0x000000) && SameRgb(grok_sad_eye, 0xFFFFFF),
            "grok other emotions keep puppy shapes on black");
+    const uint16_t tear = Rgb888ToPanel565(0x3DBFFF);
+    const uint16_t heart = Rgb888ToPanel565(0xF93043);
+    Expect(RecolorFacePixel(hand, 120, 180, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Open, true, true, false) == hand,
+           "grok thinking keeps the hand color");
+    Expect(RecolorFacePixel(tear, 46, 150, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Sad, true, true, false) == tear,
+           "grok crying keeps the tear color");
+    Expect(RecolorFacePixel(heart, 76, 110, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Open, true, true, false) == heart,
+           "grok loving keeps the heart color");
+    Expect(RecolorFacePixel(glass, 40, 113, 240, grok, PixelRect{}, PixelRect{}, FaceMood::Open, true, true, false) == glass,
+           "grok cool keeps the glasses color");
+    Expect(RecolorFacePixel(hand, 120, 180, 240, nemo, PixelRect{}, PixelRect{}) == hand &&
+               RecolorFacePixel(hand, 120, 180, 240, chief, PixelRect{}, PixelRect{}) == hand &&
+               RecolorFacePixel(hand, 120, 180, 240, junior, PixelRect{}, PixelRect{}) == hand &&
+               RecolorFacePixel(hand, 120, 180, 240, bot, PixelRect{}, PixelRect{}) == hand,
+           "nemo chief junior and bot keep the hand color");
+    Expect(RecolorFacePixel(heart, 76, 110, 240, nemo, PixelRect{}, PixelRect{}) == heart,
+           "nemo loving keeps the heart color");
+    Expect(SameRgb(RecolorFacePixel(white, 76, 120, 240, nemo, PixelRect{}, PixelRect{}), 0xFFFFFF) &&
+               SameRgb(RecolorFacePixel(white, 76, 120, 240, chief, PixelRect{}, PixelRect{}), 0xFFFFFF),
+           "nemo and chief eyes stay white");
     const uint16_t gemini_sad_eye = RecolorFacePixel(white, kGemiEyeLeftX, 120, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Open,
                                                      true, true, true, false);
     const uint16_t gemini_sad_bg = RecolorFacePixel(navy, 8, 180, 240, gemini, PixelRect{}, PixelRect{}, FaceMood::Open,
@@ -400,7 +421,6 @@ int main() {
     uint16_t tear_dst[240 * 240] = {};
     uint8_t tear_keep[240 * 240] = {};
     int tear_stack[240 * 240] = {};
-    const uint16_t tear = Rgb888ToPanel565(0x3DBFFF);
     for (int y = 100; y <= 155; ++y) {
         for (int x = 40; x <= 52; ++x) {
             tear_src[y * 240 + x] = tear;

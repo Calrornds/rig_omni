@@ -885,10 +885,16 @@ inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const S
         if (grok_happy) {
             return PaintGrokHappyPixel(x, y);
         }
+        if (FaceAccessoryPixel(src, x, y)) {
+            return RecolorAccessoryPixel(src, face);
+        }
         const bool bright = PanelPixelLuma(src) >= 280;
         return Rgb888ToPanel565(bright ? 0xFFFFFF : 0x000000);
     }
     if (face.eyes == EyeStyle::Standard || follow_eaf) {
+        if (FaceAccessoryPixel(src, x, y)) {
+            return RecolorAccessoryPixel(src, face);
+        }
         SpeakerFace shaped = face;
         shaped.eyes = EyeStyle::Standard;
         return RecolorPixel(src, y, height, shaped);
