@@ -143,10 +143,10 @@ inline FaceMood FaceMoodFromEmotion(const char* emotion) {
         return FaceMood::Open;
     }
     if (std::strcmp(emotion, "happy") == 0 || std::strcmp(emotion, "laughing") == 0 ||
-        std::strcmp(emotion, "kiss") == 0) {
+        std::strcmp(emotion, "kiss") == 0 || std::strcmp(emotion, "relaxed") == 0) {
         return FaceMood::Happy;
     }
-    if (std::strcmp(emotion, "sleepy") == 0 || std::strcmp(emotion, "relaxed") == 0) {
+    if (std::strcmp(emotion, "sleepy") == 0) {
         return FaceMood::Sleepy;
     }
     return FaceMood::Open;

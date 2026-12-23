@@ -229,6 +229,7 @@ int main() {
     Expect(FaceMoodFromEmotion("silly") == FaceMood::Open, "silly keeps open anime eyes");
     Expect(FaceMoodFromEmotion("neutral") == FaceMood::Open, "neutral emotion maps");
     Expect(FaceMoodFromEmotion("sleepy") == FaceMood::Sleepy, "sleepy emotion maps");
+    Expect(FaceMoodFromEmotion("relaxed") == FaceMood::Happy, "relaxed uses the happy arcs");
 
     Expect(GrokShowsLogoEyes("neutral") && GrokShowsLogoEyes(nullptr) && GrokShowsLogoEyes(""),
            "grok logo eyes only in neutral");
