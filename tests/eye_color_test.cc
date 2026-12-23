@@ -6,7 +6,9 @@
 #include <iterator>
 #include <string>
 
+#ifdef _WIN32
 #include <windows.h>
+#endif
 
 namespace {
 
@@ -22,8 +24,8 @@ void Expect(bool condition, const char* name) {
 }
 
 bool SameFace(const SpeakerFace& a, const SpeakerFace& b) {
-    return a.background == b.background && a.foreground == b.foreground && a.gradient == b.gradient &&
-           a.active == b.active;
+    return a.background == b.background && a.foreground == b.foreground && a.background_to == b.background_to &&
+           a.gradient == b.gradient && a.active == b.active && a.eyes == b.eyes && a.emotions == b.emotions;
 }
 
 SpeakerFace Sentinel() {
@@ -50,6 +52,7 @@ std::string ReadRepoFile(const char* path) {
     if (direct) {
         return ReadOpened(direct);
     }
+#ifdef _WIN32
     char exe[MAX_PATH];
     DWORD n = GetModuleFileNameA(nullptr, exe, MAX_PATH);
     if (n == 0 || n >= MAX_PATH) {
@@ -66,28 +69,35 @@ std::string ReadRepoFile(const char* path) {
         return {};
     }
     return ReadOpened(from_exe);
+#else
+    std::ifstream from_build(std::string("../") + path);
+    if (from_build) {
+        return ReadOpened(from_build);
+    }
+    return {};
+#endif
 }
 
 void ExpectBot(const char* color, uint32_t foreground, const char* name) {
     SpeakerFace face = Sentinel();
     SpeakerFace bot;
     const bool parsed = ParseEyeColor(color, &face) && ParseSpeakerMessage("bot", color, &bot);
-    Expect(parsed && SameFace(face, bot) && face.background == 0x000000 && face.foreground == foreground &&
-               !face.gradient && face.active,
+    Expect(parsed && SameFace(face, bot) && face.background == foreground && face.foreground == 0xFFFFFF &&
+               !face.gradient && face.active && face.eyes == EyeStyle::Standard,
            name);
 }
 
 }  // namespace
 
 int main() {
-    ExpectBot("#00FF88", 0x00FF88, "#00FF88 paints bot green on black");
-    ExpectBot("#00ff88", 0x00FF88, "#00ff88 paints the same green on black");
-    ExpectBot("#AaBbCc", 0xAABBCC, "#AaBbCc paints bot 0xAABBCC on black");
+    ExpectBot("#00FF88", 0x00FF88, "#00FF88 paints bot green background");
+    ExpectBot("#00ff88", 0x00FF88, "#00ff88 paints the same green background");
+    ExpectBot("#AaBbCc", 0xAABBCC, "#AaBbCc paints bot 0xAABBCC background");
 
     SpeakerFace green;
     Expect(ParseEyeColor("#00FF88", &green), "green face for pixels");
-    Expect(RecolorPixel(0xFFFF, 0, 240, green) == 0xF107, "bright eye pixel is #00FF88");
-    Expect(RecolorPixel(0x0000, 0, 240, green) == 0x0000, "dark face pixel stays black");
+    Expect(RecolorPixel(0xFFFF, 0, 240, green) == Rgb888ToPanel565(0xFFFFFF), "bright eye pixel is white");
+    Expect(RecolorPixel(0x0000, 0, 240, green) == Rgb888ToPanel565(0x00FF88), "dark face pixel is #00FF88");
 
     ExpectUnchanged("00FF88", "00FF88 is rejected");
     ExpectUnchanged("#00FF8", "#00FF8 is rejected");
@@ -102,10 +112,10 @@ int main() {
     SpeakerFace face;
     Expect(ParseEyeColor("#00FF88", &face), "green before speaker");
     Expect(ParseSpeakerMessage("grok", nullptr, &face), "grok speaker applies");
-    Expect(face.background == 0x0077FF, "grok background returns");
-    Expect(face.foreground == 0xFF6A00, "grok foreground returns");
+    Expect(face.background == 0x000000, "grok background stays black");
+    Expect(face.foreground == 0xFFFFFF, "grok foreground stays white");
     Expect(!face.gradient, "grok is not a gradient");
-    Expect(face.active, "grok face is active");
+    Expect(face.active && face.eyes == EyeStyle::GrokLogo, "grok uses logo eyes on the black face");
 
     SpeakerFace held;
     Expect(ParseEyeColor("#00FF88", &held), "green held before an unknown speaker");
@@ -113,7 +123,8 @@ int main() {
     Expect(!ParseSpeakerMessage("nope", nullptr, &proposed) && SameFace(proposed, held),
            "unknown speaker does not replace the eye color");
     Expect(ParseSpeakerMessage("gemini", nullptr, &held), "gemini speaker applies");
-    Expect(held.background == 0x7C3AED && held.foreground == 0xF472B6 && held.gradient && held.active,
+    Expect(held.background == 0x3B1278 && held.background_to == 0xD92B8A && held.gradient && held.active &&
+               held.eyes == EyeStyle::Anime,
            "gemini palette returns");
 
     Expect(std::strcmp(EyeColorMissingArgument(), "Invalid color") == 0,
