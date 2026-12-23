@@ -619,6 +619,21 @@ struct FaceEyeGeom {
     FaceEyeSide right;
 };
 
+inline bool FaceEyeSideContains(const FaceEyeSide& side, int x, int y, int pad) {
+    if (!side.found || side.w <= 0 || side.h <= 0) {
+        return false;
+    }
+    const int left = side.cx - side.w / 2 - pad;
+    const int right = side.cx + (side.w - 1) / 2 + pad;
+    const int top = side.top - pad;
+    const int bottom = side.top + side.h - 1 + pad;
+    return x >= left && x <= right && y >= top && y <= bottom;
+}
+
+inline bool OriginalEyeBoxContains(const FaceEyeGeom& geom, int x, int y, int pad) {
+    return FaceEyeSideContains(geom.left, x, y, pad) || FaceEyeSideContains(geom.right, x, y, pad);
+}
+
 inline int FaceEyeScale(const FaceEyeSide& side, int base_w);
 
 inline bool CustomEyeRgb(int x, int y, const SpeakerFace& face, FaceMood mood, bool left_open, bool right_open,
@@ -1032,6 +1047,11 @@ inline int AngryLidY(int x, int cx, bool left, int cy = kGemiEyeY) {
 inline int BotSadLidY(int x, int cx, bool left, int cy) {
     const int outward = left ? (cx - x) : (x - cx);
     return cy - 20 + outward / 3;
+}
+
+inline int GrokSadLidY(int x, int cx, bool left, int cy) {
+    const int outward = left ? (cx - x) : (x - cx);
+    return cy - 18 + outward / 2;
 }
 
 inline int BotAngryLidY(int x, int cx, bool left, int cy) {
@@ -1702,6 +1722,24 @@ inline uint16_t PaintGrokGlyphPixel(int x, int y, const uint8_t* alpha) {
     return Rgb888ToPanel565((gray << 16) | (gray << 8) | gray);
 }
 
+inline bool GrokOuterStrokeAt(int x, int y, const GrokHappyPose& pose) {
+    const int centers_x[2] = {pose.left_x, pose.right_x};
+    const int centers_y[2] = {pose.left_y, pose.right_y};
+    const int scales[2] = {pose.left_scale, pose.right_scale};
+    for (int side = 0; side < 2; ++side) {
+        const int scale = scales[side] > 0 ? scales[side] : 100;
+        const int dx = (x - centers_x[side]) * 100 / scale;
+        const bool outer = side == 0 ? dx <= -16 : dx >= 16;
+        if (!outer) {
+            continue;
+        }
+        if (GrokGlyphAlphaAt(x, y, centers_x[side], centers_y[side], kGrokEyeGlyphAlpha, scale, scale, 0) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 inline bool GrokLogoSpikeAt(int x, int y, const GrokHappyPose& pose) {
     const int centers_x[2] = {pose.left_x, pose.right_x};
     const int centers_y[2] = {pose.left_y, pose.right_y};
@@ -1907,7 +1945,9 @@ inline uint16_t RecolorFacePixel(uint16_t src, int x, int y, int height, const S
             return RecolorAccessoryPixel(src, face);
         }
         const bool source_eye = BotEyeHideContains(x, y) && FacePixelDrawn(src) && FacePixelEyeTone(src);
-        if (!source_eye && FaceColorOrWhiteAccessory(src, x, y)) {
+        const bool orig_eye_box =
+            face.eyes == EyeStyle::Standard && OriginalEyeBoxContains(geom, x, y, 6);
+        if (!source_eye && !orig_eye_box && FaceColorOrWhiteAccessory(src, x, y)) {
             return RecolorAccessoryPixel(src, face);
         }
         const bool left_side = x < 120;
@@ -2242,6 +2282,7 @@ inline void LockGrokHappyV4(GrokHappyPose* pose, const char* emotion) {
 inline void PaintListenRightEye(uint16_t* dst, int width, int height, const SpeakerFace& face);
 inline void RaiseConfusedLeftMarks(const uint16_t* src, uint16_t* dst, int width, int height, const SpeakerFace& face,
                                   const char* emotion, const uint8_t* keep, const FaceEyeGeom& geom);
+inline void CleanTintedFaceResiduals(uint16_t* dst, int width, int height, const SpeakerFace& face, bool keep_tears);
 
 inline void RecolorGemiFrame(const uint16_t* src, uint16_t* dst, int width, int height, const SpeakerFace& face,
                             FaceMood mood, bool left_open, bool right_open, uint8_t* keep, int* stack, int stack_cap,
@@ -2318,6 +2359,7 @@ inline void RecolorGemiFrame(const uint16_t* src, uint16_t* dst, int width, int 
     if (emotion != nullptr && std::strcmp(emotion, "listen") == 0) {
         PaintListenRightEye(dst, width, height, face);
     }
+    CleanTintedFaceResiduals(dst, width, height, face, emotion != nullptr && std::strcmp(emotion, "crying") == 0);
 }
 
 inline void PaintListenRightEye(uint16_t* dst, int width, int height, const SpeakerFace& face) {
@@ -2458,6 +2500,164 @@ inline void RecolorBotCoolFrame(const uint16_t* src, uint16_t* dst, int width, i
     }
 }
 
+inline bool FaceBackgroundPixel(uint16_t pixel, int y, int height, const SpeakerFace& face) {
+    return pixel == Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+}
+
+inline bool OriginalFringePixel(uint16_t pixel) {
+    int r = 0;
+    int g = 0;
+    int b = 0;
+    PanelPixelRgb(pixel, &r, &g, &b);
+    const int luma = r + g + b;
+    return luma < 430 && r < 140 && g < 170 && b > r + 8 && b >= g - 8;
+}
+
+inline bool IsolatedFaceSpeck(const uint16_t* dst, int width, int height, int x, int y, const SpeakerFace& face) {
+    if (FaceBackgroundPixel(dst[y * width + x], y, height, face)) {
+        return false;
+    }
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) {
+                continue;
+            }
+            const int nx = x + dx;
+            const int ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height) {
+                continue;
+            }
+            if (!FaceBackgroundPixel(dst[ny * width + nx], ny, height, face)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+inline bool BotDesignedEyeAt(int x, int y, FaceMood mood, bool left_open, bool right_open, int eye_dy, bool crying_pill) {
+    const bool left_side = x < 120;
+    const bool side_open = left_side ? left_open : right_open;
+    const int cx = left_side ? kFaceEyeLeftX : kFaceEyeRightX;
+    const int cy = kFaceEyeY + eye_dy;
+    if (mood == FaceMood::Happy || mood == FaceMood::Kiss) {
+        return BotHappyArc(x, y, cx, cy, 100);
+    }
+    if (!side_open) {
+        return false;
+    }
+    if (mood == FaceMood::Sleepy) {
+        return PillEyeAt(x, y, cx, cy, 100, true);
+    }
+    if (mood == FaceMood::Shy) {
+        return PillEyeAt(x, y, cx, cy, 100, false, true);
+    }
+    if (!PillEyeAt(x, y, cx, cy, 100, false, false, crying_pill)) {
+        return false;
+    }
+    const bool cut = mood == FaceMood::Sad || mood == FaceMood::Angry;
+    int lid = cy - 40;
+    if (mood == FaceMood::Sad) {
+        lid = BotSadLidY(x, cx, left_side, cy);
+    } else if (mood == FaceMood::Angry) {
+        lid = BotAngryLidY(x, cx, left_side, cy);
+    }
+    const bool short_eye = mood == FaceMood::Sad || mood == FaceMood::Angry;
+    const int bottom = cy + 22;
+    return (!cut || y >= lid) && (!short_eye || y <= bottom);
+}
+
+inline void CleanBotFaceResiduals(uint16_t* dst, int width, int height, const SpeakerFace& face, FaceMood mood,
+                                 bool left_open, bool right_open, const char* emotion, int eye_dy, bool crying_pill) {
+    if (dst == nullptr || width <= 0 || height <= 0 || face.eyes != EyeStyle::Standard) {
+        return;
+    }
+    const bool loving = emotion != nullptr && std::strcmp(emotion, "loving") == 0;
+    const bool crying = emotion != nullptr && std::strcmp(emotion, "crying") == 0;
+    const bool nemo = face.background == 0x12BFA8;
+    const uint16_t white = Rgb888ToPanel565(face.foreground);
+    const uint16_t heart = Rgb888ToPanel565(0xF93043);
+    const uint16_t tear = Rgb888ToPanel565(0x39BEFF);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const int i = y * width + x;
+            const bool crying_eye = crying && nemo && (left_open || right_open) &&
+                                    (PillEyeAt(x, y, kFaceEyeLeftX, kFaceEyeY + eye_dy, 100, false, false, true) ||
+                                     PillEyeAt(x, y, kFaceEyeRightX, kFaceEyeY + eye_dy, 100, false, false, true));
+            if (crying_eye || BotDesignedEyeAt(x, y, mood, left_open, right_open, eye_dy, crying_pill)) {
+                if (loving) {
+                    const int cx = x < 120 ? kFaceEyeLeftX : kFaceEyeRightX;
+                    const int cy = kFaceEyeY + eye_dy;
+                    dst[i] = HeartInPillAt(x, y, cx, cy, 125) ? heart : white;
+                } else if (crying && nemo) {
+                    const int cx = x < 120 ? kFaceEyeLeftX : kFaceEyeRightX;
+                    const int cy = kFaceEyeY + eye_dy;
+                    int bottom = y;
+                    while (bottom + 1 < height &&
+                           PillEyeAt(x, bottom + 1, cx, cy, 100, false, false, true)) {
+                        bottom += 1;
+                    }
+                    dst[i] = y >= bottom - 2 ? tear : white;
+                } else {
+                    dst[i] = white;
+                }
+                continue;
+            }
+            if (FaceBackgroundPixel(dst[i], y, height, face)) {
+                continue;
+            }
+            if (crying && nemo && TearPixel(dst[i]) && !IsolatedFaceSpeck(dst, width, height, x, y, face)) {
+                continue;
+            }
+            if (OriginalFringePixel(dst[i])) {
+                dst[i] = Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+            }
+        }
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                if (IsolatedFaceSpeck(dst, width, height, x, y, face)) {
+                    dst[y * width + x] = Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+                }
+            }
+        }
+    }
+}
+
+inline void CleanTintedFaceResiduals(uint16_t* dst, int width, int height, const SpeakerFace& face, bool keep_tears) {
+    if (dst == nullptr || width <= 0 || height <= 0) {
+        return;
+    }
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const int i = y * width + x;
+            if (FaceBackgroundPixel(dst[i], y, height, face)) {
+                continue;
+            }
+            if (keep_tears && TearPixel(dst[i])) {
+                continue;
+            }
+            const bool protect_eye = face.eyes == EyeStyle::Anime && GemiEyeHideContains(x, y);
+            if (!protect_eye && OriginalFringePixel(dst[i])) {
+                dst[i] = Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+            }
+        }
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                if (keep_tears && TearPixel(dst[y * width + x])) {
+                    continue;
+                }
+                if (IsolatedFaceSpeck(dst, width, height, x, y, face)) {
+                    dst[y * width + x] = Rgb888ToPanel565(FaceBackgroundRgb(y, height, face));
+                }
+            }
+        }
+    }
+}
+
 inline void RecolorBotFrame(const uint16_t* src, uint16_t* dst, int width, int height, const SpeakerFace& face,
                            FaceMood mood, bool left_open, bool right_open, const char* emotion = nullptr,
                            uint8_t* keep = nullptr, int* stack = nullptr, int stack_cap = 0) {
@@ -2469,6 +2669,7 @@ inline void RecolorBotFrame(const uint16_t* src, uint16_t* dst, int width, int h
     }
     if (emotion != nullptr && std::strcmp(emotion, "cool") == 0 && FrameHasGemiGlasses(src, width, height)) {
         RecolorBotCoolFrame(src, dst, width, height, face, keep);
+        CleanTintedFaceResiduals(dst, width, height, face, false);
         return;
     }
     const FaceEyeGeom geom = MeasureFaceEyes(src, width, height, 0, keep);
@@ -2555,6 +2756,8 @@ inline void RecolorBotFrame(const uint16_t* src, uint16_t* dst, int width, int h
     if (emotion != nullptr && std::strcmp(emotion, "listen") == 0) {
         PaintListenRightEye(dst, width, height, face);
     }
+    CleanBotFaceResiduals(dst, width, height, face, mood, left_open, right_open, emotion, bot_pose.eye_dy,
+                          bot_pose.crying_pill);
 }
 
 inline void MeasureGrokCutLid(const uint16_t* src, int width, int height, int* lid) {
@@ -2611,6 +2814,71 @@ inline void SmoothGrokCutLid(int* lid, int width) {
         if (raw[x] < 0 || raw[x] > top + 10) {
             lid[x] = top;
         }
+    }
+}
+
+inline void FillGrokSadLid(int* lid, int width, const GrokHappyPose& pose) {
+    if (lid == nullptr || width <= 0) {
+        return;
+    }
+    const int n = width < 240 ? width : 240;
+    for (int x = 0; x < n; ++x) {
+        const bool left = x < 120;
+        const int cx = left ? pose.left_x : pose.right_x;
+        const int cy = left ? pose.left_y : pose.right_y;
+        lid[x] = GrokSadLidY(x, cx, left, cy);
+    }
+}
+
+inline int GrokCutLidAt(const int* lid, int width, int x);
+
+inline void DropGrokDetachedCut(uint16_t* dst, int width, int height, const int* lid, int* stack, int stack_cap) {
+    if (dst == nullptr || lid == nullptr || stack == nullptr || width <= 0 || height <= 0) {
+        return;
+    }
+    const int n = width * height;
+    if (stack_cap < n) {
+        return;
+    }
+    const uint16_t black = Rgb888ToPanel565(0x000000);
+    for (int i = 0; i < n; ++i) {
+        stack[i] = 0;
+    }
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            if (y < 118) {
+                continue;
+            }
+            const int i = y * width + x;
+            if (PanelPixelLuma(dst[i]) < 80 || TearPixel(dst[i])) {
+                continue;
+            }
+            stack[i] = 1;
+        }
+    }
+    bool grew = true;
+    while (grew) {
+        grew = false;
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const int i = y * width + x;
+                if (stack[i] != 0 || PanelPixelLuma(dst[i]) < 80 || TearPixel(dst[i])) {
+                    continue;
+                }
+                const bool linked = (x > 0 && stack[i - 1] != 0) || (x + 1 < width && stack[i + 1] != 0) ||
+                                    (y > 0 && stack[i - width] != 0) || (y + 1 < height && stack[i + width] != 0);
+                if (linked) {
+                    stack[i] = 1;
+                    grew = true;
+                }
+            }
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        if (PanelPixelLuma(dst[i]) < 80 || TearPixel(dst[i]) || stack[i] != 0) {
+            continue;
+        }
+        dst[i] = black;
     }
 }
 
@@ -2706,10 +2974,12 @@ inline void RecolorGrokFrame(const uint16_t* src, uint16_t* dst, int width, int 
     LockGrokHappyV4(&pose, emotion);
     int lid[240];
     if (width <= 240) {
-        MeasureGrokCutLid(src, width, height, lid);
-        const bool keep_lid_gap = emotion != nullptr &&
-                                  (std::strcmp(emotion, "sad") == 0 || std::strcmp(emotion, "crying") == 0);
-        if (!keep_lid_gap) {
+        const bool sad_lid = emotion != nullptr &&
+                             (std::strcmp(emotion, "sad") == 0 || std::strcmp(emotion, "crying") == 0);
+        if (sad_lid) {
+            FillGrokSadLid(lid, width, pose);
+        } else {
+            MeasureGrokCutLid(src, width, height, lid);
             SmoothGrokCutLid(lid, width);
         }
     }
@@ -2743,7 +3013,7 @@ inline void RecolorGrokFrame(const uint16_t* src, uint16_t* dst, int width, int 
                     uint16_t painted = PaintGrokLogoPixel(x, y, pose);
                     const int cut_y = cut ? GrokCutLidAt(lid, width, x) : -1;
                     if (cut && painted != Rgb888ToPanel565(0x000000) && cut_y >= 0 && y < cut_y &&
-                        !GrokLogoSpikeAt(x, y, pose)) {
+                        !GrokLogoSpikeAt(x, y, pose) && !GrokOuterStrokeAt(x, y, pose)) {
                         painted = Rgb888ToPanel565(0x000000);
                     }
                     dst[i] = painted;
@@ -2762,13 +3032,15 @@ inline void RecolorGrokFrame(const uint16_t* src, uint16_t* dst, int width, int 
             }
             uint16_t painted = PaintGrokLogoPixel(x, y, pose);
             const int cut_y = cut ? GrokCutLidAt(lid, width, x) : -1;
-            if (cut && painted != Rgb888ToPanel565(0x000000) && cut_y >= 0 && y < cut_y && !GrokLogoSpikeAt(x, y, pose)) {
+            if (cut && painted != Rgb888ToPanel565(0x000000) && cut_y >= 0 && y < cut_y && !GrokLogoSpikeAt(x, y, pose) &&
+                !GrokOuterStrokeAt(x, y, pose)) {
                 painted = Rgb888ToPanel565(0x000000);
             }
             dst[i] = painted;
         }
     }
     if (cool) {
+        CleanTintedFaceResiduals(dst, width, height, face, false);
         return;
     }
     for (int y = 0; y < height; ++y) {
@@ -2784,7 +3056,7 @@ inline void RecolorGrokFrame(const uint16_t* src, uint16_t* dst, int width, int 
                     uint16_t painted = PaintGrokLogoPixel(x, y, pose);
                     const int cut_y = cut ? GrokCutLidAt(lid, width, x) : -1;
                     if (cut && painted != Rgb888ToPanel565(0x000000) && cut_y >= 0 && y < cut_y &&
-                        !GrokLogoSpikeAt(x, y, pose)) {
+                        !GrokLogoSpikeAt(x, y, pose) && !GrokOuterStrokeAt(x, y, pose)) {
                         painted = Rgb888ToPanel565(0x000000);
                     }
                     dst[i] = painted;
@@ -2798,7 +3070,11 @@ inline void RecolorGrokFrame(const uint16_t* src, uint16_t* dst, int width, int 
         }
     }
     CleanGrokLooseWhite(dst, width, height, pose, emotion);
+    if (emotion != nullptr && (std::strcmp(emotion, "sad") == 0 || std::strcmp(emotion, "crying") == 0)) {
+        DropGrokDetachedCut(dst, width, height, lid, stack, stack_cap);
+    }
     if (emotion != nullptr && std::strcmp(emotion, "crying") == 0) {
         RestoreGrokCryingTears(src, dst, width, height, pose);
     }
+    CleanTintedFaceResiduals(dst, width, height, face, emotion != nullptr && std::strcmp(emotion, "crying") == 0);
 }
