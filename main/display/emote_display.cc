@@ -666,6 +666,13 @@ EmoteDisplay::~EmoteDisplay()
         preview_data_ = nullptr;
         preview_data_size_ = 0;
     }
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (canvas_data_) {
+        heap_caps_free(canvas_data_);
+        canvas_data_ = nullptr;
+    }
+    canvas_visible_ = false;
+#endif
     // 释放 emote 句柄
     if (emote_handle_) {
         FreeFlushBounce();
@@ -851,6 +858,84 @@ void EmoteDisplay::SetPreviewRgb565(const void* data, int width, int height, int
 
     ESP_LOGI(TAG, "SetPreviewRgb565: %dx%d, stride=%d", width, height, stride);
 }
+
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+bool EmoteDisplay::ShowCanvasRgb565(const uint16_t* data)
+{
+    if (!emote_handle_ || data == nullptr) {
+        return false;
+    }
+
+    constexpr int kCanvasW = 240;
+    constexpr int kCanvasH = 240;
+    constexpr int kCanvasStride = kCanvasW * 2;
+    const size_t data_size = static_cast<size_t>(kCanvasH) * static_cast<size_t>(kCanvasStride);
+
+    if (!canvas_obj_) {
+        canvas_obj_ = emote_create_obj_by_type(emote_handle_, EMOTE_OBJ_TYPE_IMAGE, "pantallita_canvas");
+        if (!canvas_obj_) {
+            ESP_LOGE(TAG, "Failed to create pantallita canvas object");
+            return false;
+        }
+    }
+
+    if (!canvas_data_) {
+        canvas_data_ = static_cast<uint8_t*>(heap_caps_malloc(data_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!canvas_data_) {
+            ESP_LOGE(TAG, "Failed to allocate pantallita canvas buffer");
+            return false;
+        }
+    }
+
+    uint16_t* dst = reinterpret_cast<uint16_t*>(canvas_data_);
+    for (int i = 0; i < kCanvasW * kCanvasH; ++i) {
+        dst[i] = __builtin_bswap16(data[i]);
+    }
+
+    canvas_img_dsc_.header.magic = 0x19;
+    canvas_img_dsc_.header.cf = GFX_COLOR_FORMAT_RGB565;
+    canvas_img_dsc_.header.w = kCanvasW;
+    canvas_img_dsc_.header.h = kCanvasH;
+    canvas_img_dsc_.header.stride = kCanvasStride;
+    canvas_img_dsc_.data = canvas_data_;
+    canvas_img_dsc_.data_size = data_size;
+
+    emote_lock(emote_handle_);
+    gfx_obj_set_visible(canvas_obj_, false);
+    gfx_img_set_src(canvas_obj_, &canvas_img_dsc_);
+    gfx_obj_align(canvas_obj_, GFX_ALIGN_CENTER, 0, 0);
+    gfx_obj_set_visible(canvas_obj_, true);
+    emote_unlock(emote_handle_);
+
+    PixelRect full;
+    full.x = 0;
+    full.y = 0;
+    full.w = kCanvasW;
+    full.h = kCanvasH;
+    PublishKeep(true, full);
+    canvas_visible_ = true;
+    emote_notify_all_refresh(emote_handle_);
+    return true;
+}
+
+void EmoteDisplay::HideCanvas()
+{
+    if (canvas_obj_ && emote_handle_) {
+        emote_lock(emote_handle_);
+        gfx_obj_set_visible(canvas_obj_, false);
+        emote_unlock(emote_handle_);
+    }
+    if (canvas_data_) {
+        heap_caps_free(canvas_data_);
+        canvas_data_ = nullptr;
+    }
+    canvas_visible_ = false;
+    PublishKeep(true, PixelRect{});
+    if (emote_handle_) {
+        emote_notify_all_refresh(emote_handle_);
+    }
+}
+#endif
 
 void EmoteDisplay::SetTheme(Theme* const theme)
 {

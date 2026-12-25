@@ -147,3 +147,32 @@ Si la URL es válida, el firmware la escribe en NVS en el namespace `wifi` y la 
 Si el payload está vacío o la URL no es válida, el firmware no escribe `ota_url` y no la borra. El valor anterior sigue igual.
 
 Ejemplos que se aceptan: `https://192.0.2.10/xiaolu/ota/`, `https://robot.example.test/xiaolu/ota/` y `https://192.0.2.10/xiaolu/ota` (se guarda con la barra final). Se rechazan el vacío, `http://192.0.2.10/xiaolu/ota/`, `javascript:alert(1)`, `https://999.1.1.1/xiaolu/ota/`, un valor con espacios, uno de 201 caracteres o más, y una ruta distinta de `/xiaolu/ota` o `/xiaolu/ota/`.
+
+## CONTRATO PUENTE–FIRMWARE PANTALLITA
+
+Este contrato es el mismo en el firmware de Groki y en el puente. No hay campos, tipos ni valores fuera de los de esta sección.
+
+- Transporte: el MCP JSON-RPC que ya existe entre el puente y el firmware, dentro de los mensajes `type: mcp` del WebSocket del robot. El puente llama `tools/call` con `{"name":"<tool>","arguments":{...}}`. `tools/list` es la fuente en tiempo de ejecución: el puente solo llama una tool de este contrato si el firmware la anunció. Las tools nuevas no son `user_only`.
+- Pantalla: 240×240, origen arriba a la izquierda, coordenadas enteras. Colores como texto `#RRGGBB`.
+- Tools, solo en la placa Puppy, registradas en `InitializeTools()`:
+  - `self.screen.canvas_show`: argumentos `ops` (string, obligatorio). Reemplaza todo el dibujo del lienzo por los comandos de `ops` y lo muestra encima de la cara, sin ocultarse solo, hasta `canvas_close`, `game_start` o una salida limpia. Si había un juego en curso, lo termina y muestra el lienzo.
+  - `self.screen.canvas_close`: sin argumentos. Cierra el lienzo o el juego y vuelve a la cara normal. Si no había nada abierto, responde igual con `modo` `cara`.
+  - `self.screen.game_start`: argumento `juego` (string, obligatorio; único valor `esquivar`). Abre el minijuego en la pantallita. Si ya estaba abierto, lo reinicia.
+  - `self.screen.game_control`: argumento `accion` (string, obligatorio; uno de `izquierda`, `derecha`, `saltar`, `pausa`, `seguir`). Sin juego en curso responde error y no cambia la pantalla.
+  - `self.screen.game_stop`: sin argumentos. Termina el juego y vuelve a la cara normal. Si no había juego, responde igual con `modo` `cara`.
+  - `self.screen.canvas_status`: sin argumentos.
+- Gramática de `ops`: comandos separados por `;`, campos separados por `,`, sin espacios obligatorios. Comandos:
+  - `clear,#RRGGBB`
+  - `pixel,x,y,#RRGGBB`
+  - `line,x1,y1,x2,y2,#RRGGBB`
+  - `rect,x,y,w,h,#RRGGBB` (relleno)
+  - `circle,cx,cy,r,#RRGGBB` (relleno)
+  - `text,x,y,#RRGGBB,texto` (ASCII imprimible de 0x20 a 0x7E, sin `,` ni `;`, máximo 24 caracteres)
+  Las coordenadas van de 0 a 239 y los tamaños `w`, `h` y `r` de 1 a 240. Una figura que se sale de la pantalla se recorta.
+- Límites: `ops` mide como máximo 2048 caracteres y trae como máximo 48 comandos. Un `tools/call` de este contrato mide como máximo 4096 bytes. No se mandan cuadros RGB565 completos por MCP.
+- Errores: falta un argumento obligatorio, `ops` pasa un límite, un comando es desconocido, un campo sobra o falta, una coordenada o un color es inválido, `juego` no es `esquivar` o `accion` no está en la lista: la tool responde error y la pantalla no cambia.
+- Resultado correcto, como texto JSON: `canvas_show` devuelve `{"ok":true,"comandos":<n>}`; `canvas_close` y `game_stop` devuelven `{"ok":true,"modo":"cara"}`; `game_start` devuelve `{"ok":true,"juego":"esquivar","modo":"juego"}`; `game_control` devuelve `{"ok":true,"accion":"<accion>"}`; `canvas_status` devuelve `{"modo":"cara"|"lienzo"|"juego","juego":"esquivar"|null,"puntaje":<entero>,"vidas":<entero>,"pausado":<bool>,"ultimo":"ninguno"|"salto"|"choque"|"fin"}`.
+- Control físico, solo mientras `modo` es `juego`: `roll` del IMU mueve al personaje a izquierda o derecha (zona muerta de 8 grados, proporcional hasta 30 grados), y un pico de la magnitud de `accel_x`, `accel_y` y `accel_z` por encima de `kPantallitaTapAccelThreshold`, con antirrebote de 300 ms (golpecito en la cabeza), hace saltar. El botón BOOT no cambia. Fuera del juego el IMU sigue igual que hoy.
+- El minijuego `esquivar` tiene un personaje abajo que se mueve a izquierda y derecha, obstáculos que caen desde arriba cada vez más rápido, 3 vidas y puntaje por obstáculo esquivado. `pausa` congela el juego y `seguir` lo continúa. Al quedarse sin vidas muestra el puntaje 3 segundos y vuelve a la cara normal.
+- Salida limpia a la cara normal: `canvas_close`, `game_stop`, el fin del juego por quedarse sin vidas (tras mostrar el puntaje 3 segundos), 120 segundos sin comandos nuevos en modo `lienzo`, o la pérdida de la conexión con el puente. Al volver, se muestra la cara que correspondía.
+- El lienzo usa un búfer RGB565 de 240×240 en PSRAM y un objeto de imagen propio de `EmoteDisplay`, distinto del objeto de vista previa. No usa `SetPreviewImage` ni el temporizador de 5 segundos de `SetPreviewRgb565`. El búfer se libera al cerrar.

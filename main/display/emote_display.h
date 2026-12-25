@@ -28,6 +28,12 @@ public:
     virtual void SetCameraIndicator(bool visible) override;
     virtual void SetPreviewImage(const void* image);
 
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    bool ShowCanvasRgb565(const uint16_t* data);
+    void HideCanvas();
+    bool CanvasVisible() const { return canvas_visible_; }
+#endif
+
     bool StopAnimDialog();
     bool InsertAnimDialog(const char* emoji_name, uint32_t duration_ms);
 
@@ -48,6 +54,13 @@ private:
     uint8_t* preview_data_ = nullptr;  // 预览数据副本
     size_t preview_data_size_ = 0;  // 预览数据大小
     esp_timer_handle_t preview_timer_ = nullptr;  // 预览隐藏定时器
+
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    gfx_obj_t* canvas_obj_ = nullptr;
+    gfx_image_dsc_t canvas_img_dsc_ = {};
+    uint8_t* canvas_data_ = nullptr;
+    bool canvas_visible_ = false;
+#endif
 
 };
 

@@ -12,6 +12,9 @@
 #include "ota_policy.h"
 #include "session_policy.h"
 #include "speaker_palette.h"
+#if CONFIG_BOARD_TYPE_PUPPY
+#include "pantallita.h"
+#endif
 
 #include <cstring>
 #include <esp_log.h>
@@ -358,6 +361,9 @@ void Application::HandleNetworkDisconnectedEvent() {
         ESP_LOGI(TAG, "Closing audio channel due to network disconnection");
         protocol_->CloseAudioChannel();
     }
+#if CONFIG_BOARD_TYPE_PUPPY
+    PantallitaBridgeLost();
+#endif
 
     // Update the status bar immediately to show the network state
     auto display = Board::GetInstance().GetDisplay();
@@ -1468,6 +1474,7 @@ void Application::HandleAudioChannelClosed() {
     remote_call_ = false;
     auto display = Board::GetInstance().GetDisplay();
 #if CONFIG_BOARD_TYPE_PUPPY
+    PantallitaBridgeLost();
     display->SetSpeakerFace(FaceWhileSession(false, SpeakerFace{}));
 #endif
     display->SetChatMessage("system", "");
