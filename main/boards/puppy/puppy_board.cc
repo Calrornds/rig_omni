@@ -895,12 +895,13 @@ private:
             });
 
         mcp_server.AddTool("self.screen.canvas_close",
-            "Close the canvas or the game and return to the normal face.",
+            "Close the canvas, tiles, or the game and return to the normal face.",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
                 (void)properties;
                 std::lock_guard<std::mutex> lock(pantallita_mu_);
                 PantallitaCanvasClose();
+                PantallitaNoteContractCommand(esp_timer_get_time() / 1000);
                 SyncPantallitaDisplayLocked();
                 return std::string("{\"ok\":true,\"modo\":\"cara\"}");
             });
@@ -944,6 +945,7 @@ private:
                 (void)properties;
                 std::lock_guard<std::mutex> lock(pantallita_mu_);
                 PantallitaGameStop();
+                PantallitaNoteContractCommand(esp_timer_get_time() / 1000);
                 SyncPantallitaDisplayLocked();
                 return std::string("{\"ok\":true,\"modo\":\"cara\"}");
             });
@@ -953,10 +955,115 @@ private:
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
                 (void)properties;
-                char status[192];
+                char status[256];
                 std::lock_guard<std::mutex> lock(pantallita_mu_);
+                PantallitaNoteContractCommand(esp_timer_get_time() / 1000);
                 PantallitaFormatStatus(status, sizeof(status));
                 return std::string(status);
+            });
+
+        mcp_server.AddTool("self.screen.session_start",
+            "Open an interactive pantallita session and start recording IMU for the bridge. hz is 5 to 10.",
+            PropertyList({
+                Property("hz", kPropertyTypeInteger, kPantallitaSessionHzDefault, kPantallitaSessionHzMin,
+                         kPantallitaSessionHzMax),
+            }),
+            [this](const PropertyList& properties) -> ReturnValue {
+                const int hz = properties["hz"].value<int>();
+                std::lock_guard<std::mutex> lock(pantallita_mu_);
+                const char* error = PantallitaSessionStart(hz, esp_timer_get_time() / 1000);
+                if (error != nullptr) {
+                    throw std::runtime_error(error);
+                }
+                return std::string("{\"ok\":true,\"sesion\":true,\"hz\":") + std::to_string(hz) + "}";
+            });
+
+        mcp_server.AddTool("self.screen.session_stop",
+            "Close the interactive session, canvas, tiles, and game, and return to the normal face.",
+            PropertyList(std::vector<Property>{}),
+            [this](const PropertyList& properties) -> ReturnValue {
+                (void)properties;
+                std::lock_guard<std::mutex> lock(pantallita_mu_);
+                PantallitaSessionStop();
+                SyncPantallitaDisplayLocked();
+                return std::string("{\"ok\":true,\"sesion\":false,\"modo\":\"cara\"}");
+            });
+
+        mcp_server.AddTool("self.screen.imu_read",
+            "Read the last IMU sample of the interactive session and consume tap events.",
+            PropertyList(std::vector<Property>{}),
+            [this](const PropertyList& properties) -> ReturnValue {
+                (void)properties;
+                char reading[192];
+                std::lock_guard<std::mutex> lock(pantallita_mu_);
+                const char* error = PantallitaImuRead(esp_timer_get_time() / 1000, reading, sizeof(reading));
+                if (error != nullptr) {
+                    throw std::runtime_error(error);
+                }
+                return std::string(reading);
+            });
+
+        mcp_server.AddTool("self.screen.canvas_photo",
+            "Capture a 240x240 RGB565 photo into the canvas buffer and keep it as the tiles source.",
+            PropertyList(std::vector<Property>{}),
+            [this](const PropertyList& properties) -> ReturnValue {
+                (void)properties;
+                if (camera_ == nullptr) {
+                    throw std::runtime_error("Camera unavailable");
+                }
+                bool turned_on = false;
+                if (!camera_->IsEnabled()) {
+                    if (!camera_->SetEnabled(true)) {
+                        throw std::runtime_error("Camera unavailable");
+                    }
+                    turned_on = true;
+                }
+                const size_t bytes = static_cast<size_t>(kPantallitaWidth) * kPantallitaHeight * sizeof(uint16_t);
+                uint16_t* photo = static_cast<uint16_t*>(
+                    heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+                if (photo == nullptr) {
+                    if (turned_on) {
+                        camera_->SetEnabled(false);
+                    }
+                    throw std::runtime_error("Capture failed");
+                }
+                size_t n = 0;
+                int w = 0;
+                int h = 0;
+                const bool ok = camera_->CopyRgb565(reinterpret_cast<uint8_t*>(photo), bytes, &n, &w, &h);
+                if (turned_on) {
+                    camera_->SetEnabled(false);
+                }
+                if (!ok || w != kPantallitaWidth || h != kPantallitaHeight) {
+                    heap_caps_free(photo);
+                    throw std::runtime_error("Capture failed");
+                }
+                std::lock_guard<std::mutex> lock(pantallita_mu_);
+                const char* error = PantallitaCanvasPhoto(photo, w, h, esp_timer_get_time() / 1000);
+                heap_caps_free(photo);
+                if (error != nullptr) {
+                    throw std::runtime_error(error);
+                }
+                SyncPantallitaDisplayLocked();
+                return std::string("{\"ok\":true,\"modo\":\"lienzo\",\"fuente\":\"foto\"}");
+            });
+
+        mcp_server.AddTool("self.screen.tiles_show",
+            "Draw the source image as an n by n tile grid ordered by orden.",
+            PropertyList({
+                Property("n", kPropertyTypeInteger, kPantallitaTilesMin, kPantallitaTilesMax),
+                Property("orden", kPropertyTypeString, MissingArgument{PantallitaMissingArgument()}),
+            }),
+            [this](const PropertyList& properties) -> ReturnValue {
+                const int n = properties["n"].value<int>();
+                const std::string orden = properties["orden"].value<std::string>();
+                std::lock_guard<std::mutex> lock(pantallita_mu_);
+                const char* error = PantallitaTilesShow(n, orden.c_str(), esp_timer_get_time() / 1000);
+                if (error != nullptr) {
+                    throw std::runtime_error(error);
+                }
+                SyncPantallitaDisplayLocked();
+                return std::string("{\"ok\":true,\"modo\":\"piezas\",\"n\":") + std::to_string(n) + "}";
             });
     }
 
@@ -1049,7 +1156,7 @@ public:
             while (true) {
                 motor_rx();
                 imu_read_once();
-                PantallitaApplyImu(roll, accel_x, accel_y, accel_z, esp_timer_get_time() / 1000);
+                PantallitaApplyImu(roll, pitch, accel_x, accel_y, accel_z, esp_timer_get_time() / 1000);
                 vTaskDelay(pdMS_TO_TICKS(MOTOR_RX_TASK_INTERVAL_MS));
             }
             vTaskDelete(NULL);
