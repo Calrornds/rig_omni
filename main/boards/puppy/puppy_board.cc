@@ -34,6 +34,7 @@
 #include "dog_move.h"
 #include "groki_wake.h"
 #include "laser_safe.h"
+#include "pantallita.h"
 #include "rig_host.h"
 #include "rig_module.h"
 #include "rig_py.h"
@@ -74,6 +75,8 @@ private:
     std::atomic<bool> wake_stop_{false};
     std::atomic<bool> wake_interaction_{false};
     std::mutex wake_apply_mu_;
+    std::mutex pantallita_mu_;
+    esp_timer_handle_t pantallita_timer_ = nullptr;
 
     void InitializeUart() {
         uart_config_t uart_cfg = {
@@ -869,6 +872,136 @@ private:
                 gamepad_forget();
                 return true;
             });
+
+        mcp_server.AddTool("self.screen.canvas_show",
+            "Draw ops on the 240x240 canvas and keep it visible. ops is a semicolon-separated drawing list.",
+            PropertyList({
+                Property("ops", kPropertyTypeString, MissingArgument{PantallitaMissingArgument()}),
+            }),
+            [this](const PropertyList& properties) -> ReturnValue {
+                const std::string ops = properties["ops"].value<std::string>();
+                const size_t call_bytes = ops.size() + 96;
+                if (PantallitaToolsCallTooBig(call_bytes)) {
+                    throw std::runtime_error("Invalid ops");
+                }
+                int commands = 0;
+                std::lock_guard<std::mutex> lock(pantallita_mu_);
+                const char* error = PantallitaCanvasShow(ops.c_str(), esp_timer_get_time() / 1000, &commands);
+                if (error != nullptr) {
+                    throw std::runtime_error(error);
+                }
+                SyncPantallitaDisplayLocked();
+                return std::string("{\"ok\":true,\"comandos\":") + std::to_string(commands) + "}";
+            });
+
+        mcp_server.AddTool("self.screen.canvas_close",
+            "Close the canvas or the game and return to the normal face.",
+            PropertyList(std::vector<Property>{}),
+            [this](const PropertyList& properties) -> ReturnValue {
+                (void)properties;
+                std::lock_guard<std::mutex> lock(pantallita_mu_);
+                PantallitaCanvasClose();
+                SyncPantallitaDisplayLocked();
+                return std::string("{\"ok\":true,\"modo\":\"cara\"}");
+            });
+
+        mcp_server.AddTool("self.screen.game_start",
+            "Start or restart the esquivar minigame on the round screen.",
+            PropertyList({
+                Property("juego", kPropertyTypeString, MissingArgument{PantallitaMissingArgument()}),
+            }),
+            [this](const PropertyList& properties) -> ReturnValue {
+                const std::string juego = properties["juego"].value<std::string>();
+                std::lock_guard<std::mutex> lock(pantallita_mu_);
+                const char* error = PantallitaGameStart(juego.c_str(), esp_timer_get_time() / 1000);
+                if (error != nullptr) {
+                    throw std::runtime_error(error);
+                }
+                SyncPantallitaDisplayLocked();
+                return std::string("{\"ok\":true,\"juego\":\"esquivar\",\"modo\":\"juego\"}");
+            });
+
+        mcp_server.AddTool("self.screen.game_control",
+            "Control esquivar: izquierda, derecha, saltar, pausa, seguir.",
+            PropertyList({
+                Property("accion", kPropertyTypeString, MissingArgument{PantallitaMissingArgument()}),
+            }),
+            [this](const PropertyList& properties) -> ReturnValue {
+                const std::string accion = properties["accion"].value<std::string>();
+                std::lock_guard<std::mutex> lock(pantallita_mu_);
+                const char* error = PantallitaGameControl(accion.c_str(), esp_timer_get_time() / 1000);
+                if (error != nullptr) {
+                    throw std::runtime_error(error);
+                }
+                SyncPantallitaDisplayLocked();
+                return std::string("{\"ok\":true,\"accion\":\"") + accion + "\"}";
+            });
+
+        mcp_server.AddTool("self.screen.game_stop",
+            "Stop the minigame and return to the normal face.",
+            PropertyList(std::vector<Property>{}),
+            [this](const PropertyList& properties) -> ReturnValue {
+                (void)properties;
+                std::lock_guard<std::mutex> lock(pantallita_mu_);
+                PantallitaGameStop();
+                SyncPantallitaDisplayLocked();
+                return std::string("{\"ok\":true,\"modo\":\"cara\"}");
+            });
+
+        mcp_server.AddTool("self.screen.canvas_status",
+            "Return canvas or game status as JSON.",
+            PropertyList(std::vector<Property>{}),
+            [this](const PropertyList& properties) -> ReturnValue {
+                (void)properties;
+                char status[192];
+                std::lock_guard<std::mutex> lock(pantallita_mu_);
+                PantallitaFormatStatus(status, sizeof(status));
+                return std::string(status);
+            });
+    }
+
+    void SyncPantallitaDisplayLocked() {
+        if (display_ == nullptr) {
+            return;
+        }
+        if (!PantallitaWantsDisplay()) {
+            if (display_->CanvasVisible()) {
+                display_->HideCanvas();
+            }
+            PantallitaClearDirty();
+            return;
+        }
+        if (PantallitaDirty() || !display_->CanvasVisible()) {
+            uint16_t* copy = static_cast<uint16_t*>(
+                heap_caps_malloc(kPantallitaWidth * kPantallitaHeight * sizeof(uint16_t),
+                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            if (copy == nullptr) {
+                return;
+            }
+            PantallitaCopyPixels(copy);
+            display_->ShowCanvasRgb565(copy);
+            heap_caps_free(copy);
+            PantallitaClearDirty();
+        }
+    }
+
+    void StartPantallitaRuntime() {
+        PantallitaReset();
+        esp_timer_create_args_t timer_args = {
+            .callback = [](void* arg) {
+                auto* board = static_cast<PuppyBoard*>(arg);
+                std::lock_guard<std::mutex> lock(board->pantallita_mu_);
+                PantallitaTick(esp_timer_get_time() / 1000);
+                board->SyncPantallitaDisplayLocked();
+            },
+            .arg = this,
+            .dispatch_method = ESP_TIMER_TASK,
+            .name = "pantallita_timer",
+            .skip_unhandled_events = true,
+        };
+        if (esp_timer_create(&timer_args, &pantallita_timer_) == ESP_OK) {
+            esp_timer_start_periodic(pantallita_timer_, 33000);
+        }
     }
 
 public:
@@ -877,6 +1010,7 @@ public:
         InitializeLcdDisplay();
         InitializeButtons();
         InitializeTools();
+        StartPantallitaRuntime();
         
         InitializeCamera();
         
@@ -915,6 +1049,7 @@ public:
             while (true) {
                 motor_rx();
                 imu_read_once();
+                PantallitaApplyImu(roll, accel_x, accel_y, accel_z, esp_timer_get_time() / 1000);
                 vTaskDelay(pdMS_TO_TICKS(MOTOR_RX_TASK_INTERVAL_MS));
             }
             vTaskDelete(NULL);
