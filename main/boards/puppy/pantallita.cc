@@ -6,6 +6,7 @@
 #include <cstring>
 
 #ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
 #include <mutex>
 namespace {
 std::mutex g_pantallita_mu;
@@ -33,7 +34,8 @@ constexpr uint16_t kPlayerColor = 0x07E0;
 constexpr uint16_t kObstacleColor = 0xF800;
 constexpr uint16_t kHudColor = 0xFFFF;
 
-uint16_t g_pixels[kPixelCount];
+uint16_t* g_pixels = nullptr;
+uint16_t* g_source = nullptr;
 PantallitaMode g_mode = PantallitaMode::Cara;
 bool g_dirty = false;
 int64_t g_last_cmd_ms = 0;
@@ -55,19 +57,87 @@ int64_t g_invuln_until_ms = 0;
 int64_t g_last_tap_ms = -100000;
 uint32_t g_rng = 1;
 bool g_obstacle_live = false;
+bool g_has_source = false;
+bool g_source_copied = false;
+int g_tiles_n = 0;
+bool g_session = false;
+int g_hz = 0;
+int g_seq = 0;
+float g_last_roll = 0.0f;
+float g_last_pitch = 0.0f;
+int g_pending_golpes = 0;
+int64_t g_last_session_tap_ms = -100000;
+int64_t g_last_session_cmd_ms = 0;
+
+uint16_t* AllocFrame() {
+    const size_t bytes = static_cast<size_t>(kPixelCount) * sizeof(uint16_t);
+#ifdef ESP_PLATFORM
+    return static_cast<uint16_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+#else
+    return static_cast<uint16_t*>(std::malloc(bytes));
+#endif
+}
+
+void FreeFrame(uint16_t*& ptr) {
+    if (ptr == nullptr) {
+        return;
+    }
+#ifdef ESP_PLATFORM
+    heap_caps_free(ptr);
+#else
+    std::free(ptr);
+#endif
+    ptr = nullptr;
+}
+
+void FreeBuffers() {
+    FreeFrame(g_pixels);
+    FreeFrame(g_source);
+    g_has_source = false;
+    g_source_copied = false;
+    g_tiles_n = 0;
+}
+
+bool EnsureCanvas() {
+    if (g_pixels == nullptr) {
+        g_pixels = AllocFrame();
+    }
+    return g_pixels != nullptr;
+}
+
+bool EnsureSource() {
+    if (g_source == nullptr) {
+        g_source = AllocFrame();
+    }
+    return g_source != nullptr;
+}
+
+void CloseSession() {
+    g_session = false;
+    g_hz = 0;
+    g_seq = 0;
+    g_pending_golpes = 0;
+    g_last_roll = 0.0f;
+    g_last_pitch = 0.0f;
+    g_last_session_tap_ms = -100000;
+    g_last_session_cmd_ms = 0;
+}
 
 uint16_t Rgb565(uint8_t r, uint8_t g, uint8_t b) {
     return static_cast<uint16_t>(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
 }
 
 void Plot(int x, int y, uint16_t color) {
-    if (x < 0 || y < 0 || x >= kPantallitaWidth || y >= kPantallitaHeight) {
+    if (g_pixels == nullptr || x < 0 || y < 0 || x >= kPantallitaWidth || y >= kPantallitaHeight) {
         return;
     }
     g_pixels[y * kPantallitaWidth + x] = color;
 }
 
 void FillRectRaw(int x, int y, int w, int h, uint16_t color) {
+    if (g_pixels == nullptr) {
+        return;
+    }
     const int x0 = x < 0 ? 0 : x;
     const int y0 = y < 0 ? 0 : y;
     const int x1 = x + w > kPantallitaWidth ? kPantallitaWidth : x + w;
@@ -80,6 +150,9 @@ void FillRectRaw(int x, int y, int w, int h, uint16_t color) {
 }
 
 void ClearAll(uint16_t color) {
+    if (g_pixels == nullptr) {
+        return;
+    }
     for (int i = 0; i < kPixelCount; ++i) {
         g_pixels[i] = color;
     }
@@ -445,15 +518,56 @@ void EnterCara() {
     g_obstacle_live = false;
     g_imu_vx = 0.0f;
     g_dirty = true;
+    FreeBuffers();
 }
 
-void TouchCommand(int64_t now_ms) { g_last_cmd_ms = now_ms; }
+void TouchCommand(int64_t now_ms) {
+    g_last_cmd_ms = now_ms;
+    if (g_session) {
+        g_last_session_cmd_ms = now_ms;
+    }
+}
+
+void InvalidateSource() {
+    FreeFrame(g_source);
+    g_has_source = false;
+    g_source_copied = false;
+    g_tiles_n = 0;
+}
+
+void MarkSourceFromCanvas() {
+    FreeFrame(g_source);
+    g_has_source = g_pixels != nullptr;
+    g_source_copied = false;
+    g_tiles_n = 0;
+}
+
+void CopyTile(const uint16_t* src, uint16_t* dst, int n, int src_k, int dst_cell, bool hole) {
+    const int tile = kPantallitaWidth / n;
+    const int src_row = src_k / n;
+    const int src_col = src_k % n;
+    const int dst_row = dst_cell / n;
+    const int dst_col = dst_cell % n;
+    for (int y = 0; y < tile; ++y) {
+        for (int x = 0; x < tile; ++x) {
+            const int dx = dst_col * tile + x;
+            const int dy = dst_row * tile + y;
+            if (hole) {
+                dst[dy * kPantallitaWidth + dx] = 0;
+            } else {
+                const int sx = src_col * tile + x;
+                const int sy = src_row * tile + y;
+                dst[dy * kPantallitaWidth + dx] = src[sy * kPantallitaWidth + sx];
+            }
+        }
+    }
+}
 
 }  // namespace
 
 void PantallitaReset() {
     PANTALLITA_LOCK();
-    ClearAll(0);
+    CloseSession();
     EnterCara();
     g_dirty = false;
     g_last_cmd_ms = 0;
@@ -525,6 +639,9 @@ const char* PantallitaCanvasShow(const char* ops, int64_t now_ms, int* commands_
         }
     }
 
+    if (!EnsureCanvas()) {
+        return "No memory";
+    }
     ClearAll(Rgb565(0, 0, 0));
     for (int i = 0; i < count; ++i) {
         ApplyOp(parsed[i]);
@@ -536,6 +653,7 @@ const char* PantallitaCanvasShow(const char* ops, int64_t now_ms, int* commands_
     g_score = 0;
     g_ultimo = "ninguno";
     g_obstacle_live = false;
+    MarkSourceFromCanvas();
     g_dirty = true;
     TouchCommand(now_ms);
     if (commands_out != nullptr) {
@@ -558,7 +676,11 @@ const char* PantallitaGameStart(const char* juego, int64_t now_ms) {
     if (std::strcmp(juego, "esquivar") != 0) {
         return "Invalid juego";
     }
+    if (!EnsureCanvas()) {
+        return "No memory";
+    }
     ResetGame(now_ms);
+    InvalidateSource();
     g_mode = PantallitaMode::Juego;
     DrawGame();
     g_dirty = true;
@@ -623,6 +745,10 @@ void PantallitaGetStatus(PantallitaStatus* out) {
     out->lives = g_mode == PantallitaMode::Juego ? g_lives : 0;
     out->paused = g_mode == PantallitaMode::Juego && g_paused;
     out->ultimo = g_mode == PantallitaMode::Juego ? g_ultimo : "ninguno";
+    out->sesion = g_session;
+    out->hz = g_session ? g_hz : 0;
+    out->has_n = g_mode == PantallitaMode::Piezas;
+    out->n = out->has_n ? g_tiles_n : 0;
 }
 
 int PantallitaFormatStatus(char* out, size_t out_size) {
@@ -630,28 +756,49 @@ int PantallitaFormatStatus(char* out, size_t out_size) {
     if (out == nullptr || out_size == 0) {
         return 0;
     }
-    PantallitaStatus status{};
-    status.mode = g_mode;
-    status.has_game = g_mode == PantallitaMode::Juego;
-    status.score = g_mode == PantallitaMode::Juego ? g_score : 0;
-    status.lives = g_mode == PantallitaMode::Juego ? g_lives : 0;
-    status.paused = g_mode == PantallitaMode::Juego && g_paused;
-    status.ultimo = g_mode == PantallitaMode::Juego ? g_ultimo : "ninguno";
     const char* modo = "cara";
-    if (status.mode == PantallitaMode::Lienzo) {
+    if (g_mode == PantallitaMode::Lienzo) {
         modo = "lienzo";
-    } else if (status.mode == PantallitaMode::Juego) {
+    } else if (g_mode == PantallitaMode::Juego) {
         modo = "juego";
+    } else if (g_mode == PantallitaMode::Piezas) {
+        modo = "piezas";
     }
-    const char* juego = status.has_game ? "\"esquivar\"" : "null";
-    return std::snprintf(out, out_size,
-                         "{\"modo\":\"%s\",\"juego\":%s,\"puntaje\":%d,\"vidas\":%d,\"pausado\":%s,\"ultimo\":\"%s\"}",
-                         modo, juego, status.score, status.lives, status.paused ? "true" : "false", status.ultimo);
+    const bool has_game = g_mode == PantallitaMode::Juego;
+    const char* juego = has_game ? "\"esquivar\"" : "null";
+    const int score = has_game ? g_score : 0;
+    const int lives = has_game ? g_lives : 0;
+    const bool paused = has_game && g_paused;
+    const char* ultimo = has_game ? g_ultimo : "ninguno";
+    char n_field[16];
+    if (g_mode == PantallitaMode::Piezas) {
+        std::snprintf(n_field, sizeof(n_field), "%d", g_tiles_n);
+    } else {
+        std::snprintf(n_field, sizeof(n_field), "null");
+    }
+    return std::snprintf(
+        out, out_size,
+        "{\"modo\":\"%s\",\"juego\":%s,\"puntaje\":%d,\"vidas\":%d,\"pausado\":%s,\"ultimo\":\"%s\","
+        "\"sesion\":%s,\"hz\":%d,\"n\":%s}",
+        modo, juego, score, lives, paused ? "true" : "false", ultimo, g_session ? "true" : "false",
+        g_session ? g_hz : 0, n_field);
+}
+
+void PantallitaNoteContractCommand(int64_t now_ms) {
+    PANTALLITA_LOCK();
+    if (g_session) {
+        g_last_session_cmd_ms = now_ms;
+    }
 }
 
 void PantallitaTick(int64_t now_ms) {
     PANTALLITA_LOCK();
-    if (g_mode == PantallitaMode::Lienzo) {
+    if (g_session && g_last_session_cmd_ms > 0 && now_ms - g_last_session_cmd_ms >= kPantallitaCanvasIdleMs) {
+        CloseSession();
+        EnterCara();
+        return;
+    }
+    if (g_mode == PantallitaMode::Lienzo || g_mode == PantallitaMode::Piezas) {
         if (g_last_cmd_ms > 0 && now_ms - g_last_cmd_ms >= kPantallitaCanvasIdleMs) {
             EnterCara();
         }
@@ -721,8 +868,19 @@ void PantallitaTick(int64_t now_ms) {
     g_dirty = true;
 }
 
-void PantallitaApplyImu(float roll_deg, float accel_x, float accel_y, float accel_z, int64_t now_ms) {
+void PantallitaApplyImu(float roll_deg, float pitch_deg, float accel_x, float accel_y, float accel_z,
+                        int64_t now_ms) {
     PANTALLITA_LOCK();
+    const float mag = std::sqrt(accel_x * accel_x + accel_y * accel_y + accel_z * accel_z);
+    if (g_session) {
+        g_last_roll = roll_deg;
+        g_last_pitch = pitch_deg;
+        if (mag > kPantallitaTapAccelThreshold &&
+            now_ms - g_last_session_tap_ms >= kPantallitaTapDebounceMs) {
+            g_last_session_tap_ms = now_ms;
+            g_pending_golpes += 1;
+        }
+    }
     if (g_mode != PantallitaMode::Juego || g_paused || g_game_over) {
         g_imu_vx = 0.0f;
         return;
@@ -738,7 +896,6 @@ void PantallitaApplyImu(float roll_deg, float accel_x, float accel_y, float acce
         g_imu_vx = (roll_deg < 0.0f ? -1.0f : 1.0f) * kMaxMoveSpeed * t;
     }
 
-    const float mag = std::sqrt(accel_x * accel_x + accel_y * accel_y + accel_z * accel_z);
     if (mag >= kPantallitaTapAccelThreshold && now_ms - g_last_tap_ms >= kPantallitaTapDebounceMs) {
         g_last_tap_ms = now_ms;
         Jump();
@@ -749,6 +906,7 @@ void PantallitaApplyImu(float roll_deg, float accel_x, float accel_y, float acce
 
 void PantallitaBridgeLost() {
     PANTALLITA_LOCK();
+    CloseSession();
     EnterCara();
 }
 
@@ -771,20 +929,25 @@ const uint16_t* PantallitaPixels() { return g_pixels; }
 
 void PantallitaCopyPixels(uint16_t* dst) {
     PANTALLITA_LOCK();
-    if (dst == nullptr) {
+    if (dst == nullptr || g_pixels == nullptr) {
         return;
     }
-    std::memcpy(dst, g_pixels, sizeof(g_pixels));
+    std::memcpy(dst, g_pixels, static_cast<size_t>(kPixelCount) * sizeof(uint16_t));
 }
 
 uint16_t PantallitaRgb565(uint8_t r, uint8_t g, uint8_t b) { return Rgb565(r, g, b); }
 
 uint16_t PantallitaPixelAt(int x, int y) {
     PANTALLITA_LOCK();
-    if (x < 0 || y < 0 || x >= kPantallitaWidth || y >= kPantallitaHeight) {
+    if (g_pixels == nullptr || x < 0 || y < 0 || x >= kPantallitaWidth || y >= kPantallitaHeight) {
         return 0;
     }
     return g_pixels[y * kPantallitaWidth + x];
+}
+
+bool PantallitaBuffersHeld() {
+    PANTALLITA_LOCK();
+    return g_pixels != nullptr || g_source != nullptr;
 }
 
 int PantallitaPlayerX() {
@@ -806,4 +969,174 @@ int PantallitaObstacleY() {
 bool PantallitaPlayerJumping() {
     PANTALLITA_LOCK();
     return g_player_y < static_cast<float>(kPlayerGroundY) - 0.5f;
+}
+
+bool PantallitaParseOrden(const char* orden, int n, int* out_order) {
+    if (orden == nullptr || out_order == nullptr || n < kPantallitaTilesMin || n > kPantallitaTilesMax) {
+        return false;
+    }
+    const int count = n * n;
+    bool seen[kPantallitaTilesMax * kPantallitaTilesMax] = {};
+    const char* p = orden;
+    for (int i = 0; i < count; ++i) {
+        if (*p < '0' || *p > '9') {
+            return false;
+        }
+        int value = 0;
+        while (*p >= '0' && *p <= '9') {
+            value = value * 10 + (*p - '0');
+            ++p;
+            if (value >= count) {
+                return false;
+            }
+        }
+        if (seen[value]) {
+            return false;
+        }
+        seen[value] = true;
+        out_order[i] = value;
+        if (i + 1 < count) {
+            if (*p != ',') {
+                return false;
+            }
+            ++p;
+        }
+    }
+    return *p == '\0';
+}
+
+const char* PantallitaDirFromTilt(float roll_deg, float pitch_deg) {
+    const float abs_roll = std::fabs(roll_deg);
+    const float abs_pitch = std::fabs(pitch_deg);
+    if (abs_roll <= kPantallitaRollDeadzoneDeg && abs_pitch <= kPantallitaRollDeadzoneDeg) {
+        return "ninguna";
+    }
+    if (abs_roll >= abs_pitch) {
+        return roll_deg < 0.0f ? "izquierda" : "derecha";
+    }
+    return pitch_deg > 0.0f ? "adelante" : "atras";
+}
+
+const char* PantallitaCanvasPhoto(const uint16_t* rgb565, int width, int height, int64_t now_ms) {
+    PANTALLITA_LOCK();
+    if (rgb565 == nullptr) {
+        return "Capture failed";
+    }
+    if (width != kPantallitaWidth || height != kPantallitaHeight) {
+        return "Capture failed";
+    }
+    uint16_t* next = AllocFrame();
+    if (next == nullptr) {
+        return "No memory";
+    }
+    std::memcpy(next, rgb565, static_cast<size_t>(kPixelCount) * sizeof(uint16_t));
+    FreeFrame(g_pixels);
+    g_pixels = next;
+    g_mode = PantallitaMode::Lienzo;
+    g_paused = false;
+    g_game_over = false;
+    g_lives = 0;
+    g_score = 0;
+    g_ultimo = "ninguno";
+    g_obstacle_live = false;
+    MarkSourceFromCanvas();
+    g_dirty = true;
+    TouchCommand(now_ms);
+    return nullptr;
+}
+
+const char* PantallitaTilesShow(int n, const char* orden, int64_t now_ms) {
+    PANTALLITA_LOCK();
+    if (orden == nullptr) {
+        return PantallitaMissingArgument();
+    }
+    if (n < kPantallitaTilesMin || n > kPantallitaTilesMax) {
+        return "Invalid n";
+    }
+    int order[kPantallitaTilesMax * kPantallitaTilesMax];
+    if (!PantallitaParseOrden(orden, n, order)) {
+        return "Invalid orden";
+    }
+    if (!g_has_source) {
+        return "No source";
+    }
+    if (!g_source_copied) {
+        if (g_pixels == nullptr) {
+            return "No source";
+        }
+        if (!EnsureSource()) {
+            return "No memory";
+        }
+        std::memcpy(g_source, g_pixels, static_cast<size_t>(kPixelCount) * sizeof(uint16_t));
+        g_source_copied = true;
+    }
+    if (!EnsureCanvas()) {
+        return "No memory";
+    }
+    const int hole = n * n - 1;
+    for (int cell = 0; cell < n * n; ++cell) {
+        CopyTile(g_source, g_pixels, n, order[cell], cell, order[cell] == hole);
+    }
+    g_mode = PantallitaMode::Piezas;
+    g_tiles_n = n;
+    g_paused = false;
+    g_game_over = false;
+    g_lives = 0;
+    g_score = 0;
+    g_ultimo = "ninguno";
+    g_obstacle_live = false;
+    g_dirty = true;
+    TouchCommand(now_ms);
+    return nullptr;
+}
+
+const char* PantallitaSessionStart(int hz, int64_t now_ms) {
+    PANTALLITA_LOCK();
+    if (hz < kPantallitaSessionHzMin || hz > kPantallitaSessionHzMax) {
+        return "Invalid hz";
+    }
+    g_session = true;
+    g_hz = hz;
+    g_seq = 0;
+    g_pending_golpes = 0;
+    g_last_session_tap_ms = -100000;
+    g_last_session_cmd_ms = now_ms;
+    return nullptr;
+}
+
+const char* PantallitaSessionStop() {
+    PANTALLITA_LOCK();
+    CloseSession();
+    EnterCara();
+    return nullptr;
+}
+
+const char* PantallitaImuRead(int64_t now_ms, char* out, size_t out_size) {
+    PANTALLITA_LOCK();
+    if (!g_session) {
+        return "No session";
+    }
+    if (out == nullptr || out_size == 0) {
+        return "No session";
+    }
+    const int seq = g_seq;
+    g_seq += 1;
+    const int golpes = g_pending_golpes;
+    g_pending_golpes = 0;
+    const char* dir = PantallitaDirFromTilt(g_last_roll, g_last_pitch);
+    const char* modo = "cara";
+    if (g_mode == PantallitaMode::Lienzo) {
+        modo = "lienzo";
+    } else if (g_mode == PantallitaMode::Piezas) {
+        modo = "piezas";
+    } else if (g_mode == PantallitaMode::Juego) {
+        modo = "juego";
+    }
+    std::snprintf(out, out_size,
+                  "{\"ok\":true,\"seq\":%d,\"roll\":%.1f,\"pitch\":%.1f,\"golpe\":%s,\"golpes\":%d,"
+                  "\"dir\":\"%s\",\"modo\":\"%s\"}",
+                  seq, static_cast<double>(g_last_roll), static_cast<double>(g_last_pitch),
+                  golpes > 0 ? "true" : "false", golpes, dir, modo);
+    g_last_session_cmd_ms = now_ms;
+    return nullptr;
 }
