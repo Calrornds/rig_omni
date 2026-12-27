@@ -16,6 +16,7 @@
 #include "laser_safe.h"
 #include "dog_move.h"
 #include "robot.h"
+#include "groki_wake.h"
 #include "robot_action.h"
 #include "system_info.h"
 
@@ -162,6 +163,9 @@ void ApplyReport(const uint8_t* data, size_t len) {
     bool action = effect.stop || effect.wave || effect.sit || effect.hug || effect.stretch ||
                   effect.shaking || effect.reset;
     bool driving = effect.dog_vx != 0 || effect.dog_vyaw != 0;
+    if (action || driving || effect.laser) {
+        GrokiWakeCancel(GrokiWakeCancelReason::Interaction);
+    }
     if (EngageGait(was_stopped, !action && driving)) {
         control_mode = 0;
         motor_speed = 0;
@@ -172,22 +176,22 @@ void ApplyReport(const uint8_t* data, size_t len) {
         vx = 0.0f;
         vyaw = 0.0f;
         if (effect.wave) {
-            Action_ID = Wave_ID;
+            StoreActionId(Wave_ID);
         } else if (effect.sit) {
-            Action_ID = Sit_ID;
+            StoreActionId(Sit_ID);
         } else if (effect.hug) {
-            Action_ID = Hug_ID;
+            StoreActionId(Hug_ID);
         } else if (effect.stretch) {
-            Action_ID = Stretch_ID;
+            StoreActionId(Stretch_ID);
         } else if (effect.shaking) {
-            Action_ID = Shaking_ID;
+            StoreActionId(Shaking_ID);
         } else if (effect.reset) {
-            Action_ID = 0;
+            StoreActionId(0);
             Clear_State(2);
         }
     } else {
         if (effect.dog_vx != 0 || effect.dog_vyaw != 0) {
-            Action_ID = 0;
+            StoreActionId(0);
         }
         int scaled_vx = 0;
         int scaled_vyaw = 0;

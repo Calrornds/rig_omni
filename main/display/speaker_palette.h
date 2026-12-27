@@ -2898,7 +2898,8 @@ inline void RecolorGemiFrame(const uint16_t* src, uint16_t* dst, int width, int 
     }
     if (emotion != nullptr && face.eyes == EyeStyle::Anime &&
         (std::strcmp(emotion, "laughing") == 0 || std::strcmp(emotion, "delicious") == 0 ||
-         std::strcmp(emotion, "relaxed") == 0)) {
+         std::strcmp(emotion, "relaxed") == 0 || std::strcmp(emotion, "kiss") == 0 ||
+         std::strcmp(emotion, "silly") == 0 || std::strcmp(emotion, "embarrassed") == 0)) {
         const uint16_t blush = Rgb888ToPanel565(0xF0A0C0);
         for (int y = 0; y < height; ++y) {
             for (int x = 0; x < width; ++x) {

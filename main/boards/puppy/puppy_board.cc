@@ -171,11 +171,11 @@ private:
         gates.battery_known = GetBatteryLevel(level, charging, discharging);
         gates.battery_percent = level;
         gates.emergency_stop = wake_stop_.load();
-        gates.calibration_or_safe = calibrate_mode == 1;
+        gates.calibration_or_safe = LoadCalibrateMode() == 1;
         gates.interaction = wake_interaction_.load();
-        bool servos_ready = init_flag != 0 && calibrate_mode == 0;
+        bool servos_ready = init_flag != 0 && LoadCalibrateMode() == 0;
         for (int i = 0; i < MOTOR_NUM; ++i) {
-            if (motor[i].Load == 0) {
+            if (LoadMotorLoad(i) == 0) {
                 servos_ready = false;
             }
         }
@@ -197,7 +197,7 @@ private:
         GrokiWakeCommitGreet(
             frame,
             [](void*) {
-                Action_ID = Wave_ID;
+                StoreActionId(Wave_ID);
                 Application::GetInstance().PlaySound(Lang::Sounds::OGG_WOOF());
                 ESP_LOGI(TAG, "Wake greeting: wave + woof");
             },
@@ -258,6 +258,8 @@ private:
             wake_timer_, static_cast<uint64_t>(kGrokiWakeTickMs) * 1000ULL);
         if (started != ESP_OK) {
             ESP_LOGE(TAG, "Wake timer start failed: %s", esp_err_to_name(started));
+            esp_timer_delete(wake_timer_);
+            wake_timer_ = nullptr;
             FinishWakeWithoutTimer();
             return;
         }
@@ -277,7 +279,7 @@ private:
         }
     }
 
-    void ReleaseWakeForEmotion() {
+    void ReleaseWakeForEmotion() override {
         if (GrokiWakeActive() || GrokiWakeOwnsDisplay()) {
             CancelWake(GrokiWakeCancelReason::Interaction);
         }
@@ -464,9 +466,9 @@ private:
 
     void Calibrate(int mode) {
         short mid_pos[] = {1500, 1500, 1500, 1500, 1500};
-        if(mode==1 && calibrate_mode==0){
+        if(mode==1 && LoadCalibrateMode()==0){
             //printf("Enter calibration mode\n");
-            calibrate_mode = 1;
+            StoreCalibrateMode(1);
             CancelWake(GrokiWakeCancelReason::Calibration);
             for(int i=0;i<10;i++){
                 SetMotorAngle(mid_pos, 0);
@@ -478,10 +480,10 @@ private:
                 display_->SetEmotion("calibration");
             }
         }
-        if(mode==0 && calibrate_mode==1){
+        if(mode==0 && LoadCalibrateMode()==1){
             WriteZeroPos();
             EnableAllMotor(1);
-            calibrate_mode = 0;
+            StoreCalibrateMode(0);
             // Reset to normal emotion when exiting calibration mode
             if (display_) {
                 display_->SetEmotion("neutral");
@@ -548,10 +550,13 @@ private:
             "执行打招呼动作 / Wave hello",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                const char* blocked = rig_tool_action(&Action_ID, Wave_ID);
+                ReleaseWakeForEmotion();
+                uint8_t action_id = LoadActionId();
+                const char* blocked = rig_tool_action(&action_id, Wave_ID);
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
+                StoreActionId(action_id);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -560,10 +565,13 @@ private:
             "执行撒娇动作 / Act cute",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                const char* blocked = rig_tool_action(&Action_ID, Naughty_ID);
+                ReleaseWakeForEmotion();
+                uint8_t action_id = LoadActionId();
+                const char* blocked = rig_tool_action(&action_id, Naughty_ID);
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
+                StoreActionId(action_id);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -572,10 +580,13 @@ private:
             "执行前后运动动作 / Swing back and forth",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                const char* blocked = rig_tool_action(&Action_ID, Swing_ID);
+                ReleaseWakeForEmotion();
+                uint8_t action_id = LoadActionId();
+                const char* blocked = rig_tool_action(&action_id, Swing_ID);
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
+                StoreActionId(action_id);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -584,10 +595,13 @@ private:
             "执行祈求/抬头动作 / Look up",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                const char* blocked = rig_tool_action(&Action_ID, Lookup_ID);
+                ReleaseWakeForEmotion();
+                uint8_t action_id = LoadActionId();
+                const char* blocked = rig_tool_action(&action_id, Lookup_ID);
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
+                StoreActionId(action_id);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -596,10 +610,13 @@ private:
             "执行左右摇摆动作 / Roll side to side",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                const char* blocked = rig_tool_action(&Action_ID, Rolling_ID);
+                ReleaseWakeForEmotion();
+                uint8_t action_id = LoadActionId();
+                const char* blocked = rig_tool_action(&action_id, Rolling_ID);
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
+                StoreActionId(action_id);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -608,10 +625,13 @@ private:
             "执行懊悔/生气动作 / Show anger",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                const char* blocked = rig_tool_action(&Action_ID, Angry_ID);
+                ReleaseWakeForEmotion();
+                uint8_t action_id = LoadActionId();
+                const char* blocked = rig_tool_action(&action_id, Angry_ID);
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
+                StoreActionId(action_id);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -620,10 +640,13 @@ private:
             "执行游泳动作 / Swimming motion",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                const char* blocked = rig_tool_action(&Action_ID, Swimming_ID);
+                ReleaseWakeForEmotion();
+                uint8_t action_id = LoadActionId();
+                const char* blocked = rig_tool_action(&action_id, Swimming_ID);
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
+                StoreActionId(action_id);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -632,10 +655,13 @@ private:
             "执行撒尿动作 / Pee action",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                const char* blocked = rig_tool_action(&Action_ID, Pee_ID);
+                ReleaseWakeForEmotion();
+                uint8_t action_id = LoadActionId();
+                const char* blocked = rig_tool_action(&action_id, Pee_ID);
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
+                StoreActionId(action_id);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -644,10 +670,13 @@ private:
             "执行伸懒腰动作 / Stretch",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                const char* blocked = rig_tool_action(&Action_ID, Stretch_ID);
+                ReleaseWakeForEmotion();
+                uint8_t action_id = LoadActionId();
+                const char* blocked = rig_tool_action(&action_id, Stretch_ID);
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
+                StoreActionId(action_id);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -656,10 +685,13 @@ private:
             "执行上下蹲起动作 / Bounce up and down",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                const char* blocked = rig_tool_action(&Action_ID, Bouncing_ID);
+                ReleaseWakeForEmotion();
+                uint8_t action_id = LoadActionId();
+                const char* blocked = rig_tool_action(&action_id, Bouncing_ID);
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
+                StoreActionId(action_id);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -668,10 +700,13 @@ private:
             "执行摇头晃脑动作 / Shake head",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                const char* blocked = rig_tool_action(&Action_ID, Shaking_ID);
+                ReleaseWakeForEmotion();
+                uint8_t action_id = LoadActionId();
+                const char* blocked = rig_tool_action(&action_id, Shaking_ID);
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
+                StoreActionId(action_id);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -680,10 +715,13 @@ private:
             "执行坐下动作 / Sit down",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                const char* blocked = rig_tool_action(&Action_ID, Sit_ID);
+                ReleaseWakeForEmotion();
+                uint8_t action_id = LoadActionId();
+                const char* blocked = rig_tool_action(&action_id, Sit_ID);
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
+                StoreActionId(action_id);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -692,10 +730,13 @@ private:
             "执行挠痒动作 / Scratch",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                const char* blocked = rig_tool_action(&Action_ID, Scratch_ID);
+                ReleaseWakeForEmotion();
+                uint8_t action_id = LoadActionId();
+                const char* blocked = rig_tool_action(&action_id, Scratch_ID);
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
+                StoreActionId(action_id);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -704,10 +745,13 @@ private:
             "执行抱抱动作 / Hug",
             PropertyList(std::vector<Property>{}),
             [this](const PropertyList& properties) -> ReturnValue {
-                const char* blocked = rig_tool_action(&Action_ID, Hug_ID);
+                ReleaseWakeForEmotion();
+                uint8_t action_id = LoadActionId();
+                const char* blocked = rig_tool_action(&action_id, Hug_ID);
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
+                StoreActionId(action_id);
                 vTaskDelay(pdMS_TO_TICKS(1000));  // 动作间隔
                 return true;
             });
@@ -831,18 +875,7 @@ private:
                     }
                     return std::string("蓝牙遥控模式已经开启");
                 } else {
-                    RigPyInterrupt();
-                    rig_script_end();
-                    if (ble_remote_is_running()) {
-                        ble_remote_deinit();
-                        ESP_LOGI(TAG, "BLE remote control stopped");
-                        // 恢复表情并播放退出语音
-                        if (display_) {
-                            display_->SetEmotion("neutral");
-                        }
-                        Application::GetInstance().PlaySound(Lang::Sounds::OGG_EXIT_REMOTE());
-                    }
-                    gamepad_remote_set(false);
+                    ble_remote_exit();
                     return std::string("蓝牙遥控模式已关闭");
                 }
             });
@@ -1255,20 +1288,20 @@ public:
         CancelWake(GrokiWakeCancelReason::Interaction);
         // BluFi 配网：先恢复站立，然后执行保持坐姿动作
         Clear_State(2);  // 强制重置到站立状态
-        Action_ID = Keep_Sit_ID;
+        StoreActionId(Keep_Sit_ID);
         ESP_LOGI(TAG, "WiFi config start, reset to stand then keep sit");
     }
 
     virtual void OnWifiConfigEnd() override {
         // 配网结束，从坐姿起身并播放成功语音
-        Action_ID = Sit_Reset_ID;
+        StoreActionId(Sit_Reset_ID);
         Application::GetInstance().PlaySound(Lang::Sounds::OGG_WIFI_SUCCESS());
         ESP_LOGI(TAG, "WiFi config end, sit reset (stand up) and play success audio");
     }
 
     virtual void CheckCalibration(Display* display, AudioService& audio) override {
         // 检查是否需要标定
-        if (calibrate_mode != 1) {
+        if (LoadCalibrateMode() != 1) {
             ESP_LOGI(TAG, "Device already calibrated, skipping calibration");
             return;
         }
@@ -1286,7 +1319,7 @@ public:
         
         // 阻塞等待标定完成（用户三击按键退出标定模式）
         ESP_LOGI(TAG, "Waiting for calibration... (triple click to exit)");
-        while (calibrate_mode == 1) {
+        while (LoadCalibrateMode() == 1) {
             vTaskDelay(pdMS_TO_TICKS(100));
         }
         
@@ -1294,7 +1327,7 @@ public:
         
         // 标定完成，启用舵机
         for (int i = 0; i < MOTOR_NUM; i++) {
-            motor[i].Load = 1;
+            StoreMotorLoad(i, 1);
         }
         
         // 播放退出标定语音
@@ -1372,8 +1405,9 @@ public:
     }
 
     void StartAction(int id) override {
+        board_->ReleaseWakeForEmotion();
         ACTION_DONE = 0;
-        Action_ID = static_cast<uint8_t>(id);
+        StoreActionId(static_cast<uint8_t>(id));
     }
 
     bool ActionDone() override { return ACTION_DONE == 1; }

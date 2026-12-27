@@ -1,7 +1,10 @@
 #include "laser_safe.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <iostream>
+#include <thread>
 
 namespace {
 
@@ -58,6 +61,50 @@ int main() {
     Expect(LaserSafeMode2Allowed(0, -1), "mode2 first");
     Expect(!LaserSafeMode2Allowed(999, 0), "mode2 cooldown");
     Expect(LaserSafeMode2Allowed(1000, 0), "mode2 ready");
+
+    LaserSafeInit();
+    Expect(LaserSafeControl(1, 0, "saludo") == nullptr, "pattern starts");
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    Expect(LaserSafeLevel() == 1, "pattern turns laser on");
+    Expect(LaserSafeControl(2, 0, "saludo") == nullptr, "mode 2 with pattern applies mode 2");
+    Expect(LaserSafeLevel() == 0, "mode 2 starts with the effect cut");
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    Expect(LaserSafeLevel() == 1, "mode 2 restores the effect");
+
+    Expect(LaserSafeControl(1, 0, "latido") == nullptr, "pattern before rejected mode 2");
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    const int before_reject = LaserSafeLevel();
+    Expect(LaserSafeControl(2, 0, nullptr) != nullptr, "mode 2 cooldown rejects");
+    Expect(LaserSafeLevel() == before_reject, "rejected mode 2 leaves the active pattern");
+
+    LaserSafeForceOff();
+    Expect(LaserSafeControl(1, 1, "saludo") == nullptr, "pattern accepts duration_s");
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    Expect(LaserSafeLevel() == 1, "timed pattern starts on");
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    Expect(LaserSafeLevel() == 0, "duration_s stops a pattern");
+
+    LaserSafeForceOff();
+    Expect(LaserSafeControl(1, 0, "saludo") == nullptr, "pattern for worker finish");
+    std::this_thread::sleep_for(std::chrono::milliseconds(950));
+    LaserSafeSetLevel(1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    Expect(LaserSafeLevel() == 1, "command after worker finish is kept");
+
+    std::atomic<int> races{0};
+    std::thread worker_race([&]() {
+        for (int i = 0; i < 20; ++i) {
+            LaserSafeControl(1, 0, "saludo");
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            LaserSafeSetLevel(1);
+            if (LaserSafeLevel() == 1) {
+                races.fetch_add(1);
+            }
+            LaserSafeForceOff();
+        }
+    });
+    worker_race.join();
+    Expect(races.load() == 20, "worker finish does not drop a new command");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";

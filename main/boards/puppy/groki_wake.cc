@@ -130,7 +130,7 @@ void GrokiWakeStart(int64_t now_ms) {
 }
 
 bool GrokiWakeLowBattery(const GrokiWakeGates& gates) {
-    return gates.battery_known && gates.battery_percent < kGrokiWakeLowBatteryPercent;
+    return !gates.battery_known || gates.battery_percent < kGrokiWakeLowBatteryPercent;
 }
 
 bool GrokiWakeGreetingAllowed(const GrokiWakeGates& gates) {

@@ -15,10 +15,10 @@ void action_loop(){
         if(ACTION_DONE==100)
         { 
             ACTION_DONE=0;
-            Action_ID++;
+            StoreActionId(static_cast<uint8_t>(LoadActionId() + 1));
             //为了循环表演，跳过15的set_down
-            if(Action_ID > Hug_ID){
-                Action_ID = 1;
+            if(LoadActionId() > Hug_ID){
+                StoreActionId(1);
             }
         }
     }
@@ -26,12 +26,12 @@ void action_loop(){
 
 void robot_action(){ 
     static uint8_t last_action_id = 0;
-    if (Action_ID != last_action_id) {
-        ESP_LOGI(TAG, "Action started: %d, Counter: %d", Action_ID, Action_Counter[Action_ID]);
-        last_action_id = Action_ID;
+    if (LoadActionId() != last_action_id) {
+        ESP_LOGI(TAG, "Action started: %d, Counter: %d", LoadActionId(), Action_Counter[LoadActionId()]);
+        last_action_id = LoadActionId();
     }
     action_loop(); 
-    switch(Action_ID)
+    switch(LoadActionId())
     {
         case 0:
             break;
@@ -87,7 +87,7 @@ void robot_action(){
             Clear_State(2);
             break;    
         default:
-            Action_ID = 0;
+            StoreActionId(0);
             break;
     }    
     Updated_Counter();
@@ -120,7 +120,7 @@ void normal_state(){
 
 void Updated_Counter(){	
 	for(int i=0;i<ACTION_NUMBER;i++){
-        if(i==Action_ID)
+        if(i==LoadActionId())
             Action_Counter[i]++;
         else
             Action_Counter[i] = 0;
@@ -136,14 +136,14 @@ void Clear_State(uint8_t mode){
     if (mode==1){
         ACTION_DONE = 1;
         if(actionLoop_FLAG==0){            
-            Action_ID = 0;
+            StoreActionId(0);
         }
     }
 
     if (mode == 2){
         actionLoop_FLAG = 0;
         ACTION_DONE = 0;
-        Action_ID = 0;
+        StoreActionId(0);
     }  
 }
 

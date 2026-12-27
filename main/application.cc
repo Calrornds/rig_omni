@@ -13,6 +13,7 @@
 #include "session_policy.h"
 #include "speaker_palette.h"
 #if CONFIG_BOARD_TYPE_PUPPY
+#include "groki_wake.h"
 #include "pantallita.h"
 #endif
 
@@ -28,6 +29,30 @@
 
 namespace {
 PublishedIdleChannel idle_open_channel;
+
+void ApplyDisplayEmotion(Display* display, const char* emotion, bool interrupt_wake) {
+    if (display == nullptr) {
+        return;
+    }
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (interrupt_wake) {
+        Board::GetInstance().ReleaseWakeForEmotion();
+    } else if (GrokiWakeOwnsDisplay()) {
+        return;
+    }
+#else
+    (void)interrupt_wake;
+#endif
+    display->SetEmotion(emotion);
+}
+
+void ApplyRoutineDisplayEmotion(Display* display, const char* emotion) {
+    ApplyDisplayEmotion(display, emotion, false);
+}
+
+void ApplyDisplayEmotion(Display* display, const char* emotion) {
+    ApplyDisplayEmotion(display, emotion, true);
+}
 }
 
 #if CONFIG_BOARD_TYPE_TARS
@@ -467,7 +492,7 @@ void Application::CheckAssetsVersion() {
     // Apply assets
     assets.Apply();
     display->SetChatMessage("system", "");
-    display->SetEmotion("happy");
+    ApplyRoutineDisplayEmotion(display, "happy");
 }
 
 void Application::CheckNewVersion() {
@@ -511,7 +536,7 @@ void Application::CheckNewVersion() {
             
             // 显示 wificonfig 表情
             display->SetStatus(Lang::Strings::ACTIVATION());
-            display->SetEmotion("wificonfig");
+            ApplyDisplayEmotion(display, "wificonfig");
             
             // 播报激活语音
             audio_service_.PlaySound(BOARD_SOUND(ACTIVATION, ACTIVATION));
@@ -660,7 +685,7 @@ void Application::InitializeProtocol() {
                     }
                     // 收到 STT 识别结果，切换到思考状态
                     if (GetDeviceState() == kDeviceStateListening) {
-                        display->SetEmotion("thinking");
+                        ApplyDisplayEmotion(display, "thinking");
                         display->SetStatus(Lang::Strings::THINKING());
                     }
                 });
@@ -669,7 +694,7 @@ void Application::InitializeProtocol() {
             auto emotion = cJSON_GetObjectItem(root, "emotion");
             if (cJSON_IsString(emotion)) {
                 Schedule([display, emotion_str = std::string(emotion->valuestring)]() {
-                    display->SetEmotion(emotion_str.c_str());
+                    ApplyDisplayEmotion(display, emotion_str.c_str());
                 });
             }
         } else if (strcmp(type->valuestring, "mcp") == 0) {
@@ -757,7 +782,7 @@ void Application::Alert(const char* status, const char* message, const char* emo
     ESP_LOGW(TAG, "Alert [%s] %s: %s", emotion, status, message);
     auto display = Board::GetInstance().GetDisplay();
     display->SetStatus(status);
-    display->SetEmotion(emotion);
+    ApplyDisplayEmotion(display, emotion);
     display->SetChatMessage("system", message);
     if (!sound.empty()) {
         audio_service_.PlaySound(sound);
@@ -768,7 +793,7 @@ void Application::DismissAlert() {
     if (GetDeviceState() == kDeviceStateIdle) {
         auto display = Board::GetInstance().GetDisplay();
         display->SetStatus(Lang::Strings::STANDBY());
-        display->SetEmotion("neutral");
+        ApplyDisplayEmotion(display, "neutral");
         display->SetChatMessage("system", "");
     }
 }
@@ -998,13 +1023,13 @@ void Application::HandleStateChangedEvent() {
         case kDeviceStateIdle:
             display->SetStatus(Lang::Strings::STANDBY());
             display->ClearChatMessages();  // Clear messages first
-            display->SetEmotion("neutral"); // Then set emotion (wechat mode checks child count)
+            ApplyRoutineDisplayEmotion(display, "neutral"); // Then set emotion (wechat mode checks child count)
             audio_service_.EnableVoiceProcessing(false);
             audio_service_.EnableWakeWordDetection(true);
             break;
         case kDeviceStateConnecting:
             display->SetStatus(Lang::Strings::CONNECTING());
-            display->SetEmotion("neutral");
+            ApplyRoutineDisplayEmotion(display, "neutral");
             display->SetChatMessage("system", "");
             break;
         case kDeviceStateListening:
@@ -1024,7 +1049,7 @@ void Application::HandleStateChangedEvent() {
             }
 
             // Set emotion AFTER enabling voice processing to avoid EAF loading delay
-            display->SetEmotion("listen");
+            ApplyDisplayEmotion(display, "listen");
 
 #ifdef CONFIG_WAKE_WORD_DETECTION_IN_LISTENING
             // Enable wake word detection in listening mode (configured via Kconfig)
@@ -1069,7 +1094,7 @@ void Application::HandleStateChangedEvent() {
         case kDeviceStateActivating:
             // 启动/激活状态，显示连接中（使用 wificonfig 表情）
             display->SetStatus(Lang::Strings::CONNECTING());
-            display->SetEmotion("wificonfig");
+            ApplyRoutineDisplayEmotion(display, "wificonfig");
             audio_service_.EnableVoiceProcessing(false);
             audio_service_.EnableWakeWordDetection(false);
             break;

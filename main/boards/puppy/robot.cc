@@ -24,10 +24,34 @@ static const char* TAG = "ROBOT";
 uint16_t zero_buffer_default[MOTOR_NUM] = {2400,600,2400,600,1500};
 uint16_t motor_speed = 0;
 uint8_t Action_ID = 0;
+
+uint8_t LoadActionId() {
+    return __atomic_load_n(&Action_ID, __ATOMIC_ACQUIRE);
+}
+
+void StoreActionId(uint8_t value) {
+    __atomic_store_n(&Action_ID, value, __ATOMIC_RELEASE);
+}
 uint8_t actionLoop_FLAG = 0;
 float vx = 0.0;
 float vyaw = 0.0;
 int calibrate_mode = 0;
+
+int LoadCalibrateMode() {
+    return __atomic_load_n(&calibrate_mode, __ATOMIC_ACQUIRE);
+}
+
+void StoreCalibrateMode(int value) {
+    __atomic_store_n(&calibrate_mode, value, __ATOMIC_RELEASE);
+}
+
+uint8_t LoadMotorLoad(int index) {
+    return __atomic_load_n(&motor[index].Load, __ATOMIC_ACQUIRE);
+}
+
+void StoreMotorLoad(int index, uint8_t value) {
+    __atomic_store_n(&motor[index].Load, value, __ATOMIC_RELEASE);
+}
 int init_flag = 0;
 int control_mode = 0; //0为移动模式，1为直接控制角度模式
 uint8_t isIMUInit = 0;
@@ -44,10 +68,10 @@ float angle5 = 0.0;
 
 void set_action_loop_flag(uint8_t flag){
     if(flag==1){
-        Action_ID = 1;
+        StoreActionId(1);
         actionLoop_FLAG = 1;
     }else{
-        Action_ID = 255;
+        StoreActionId(255);
         actionLoop_FLAG = 0;
     }
 }
@@ -98,19 +122,19 @@ void InitZeroPos(){
     res = ReadZeroPos();
     for(int i=0;i<MOTOR_NUM;i++){
         motor[i].ID = i+1;
-        motor[i].Load = 0;
+        StoreMotorLoad(i, 0);
     }
     if(res){
         // 已标定，启用舵机
         for(int i=0;i<MOTOR_NUM;i++){
-            motor[i].Load = 1;
+            StoreMotorLoad(i, 1);
         }
     }else{
         // 未标定，让舵机回到中位并禁用
         printf("Device not calibrated, entering calibration mode\n");
         short mid_pos[] = {1500, 1500, 1500, 1500, 1500};
         vTaskDelay(pdMS_TO_TICKS(500));
-        calibrate_mode = 1;
+        StoreCalibrateMode(1);
         for(int i=0; i<10; i++){
             SetMotorAngle(mid_pos, 0);
             vTaskDelay(pdMS_TO_TICKS(200));
@@ -186,10 +210,10 @@ void detect_triple_click() {
 
                 if (click_count >= 3) {
                     auto display = Board::GetInstance().GetDisplay();
-                    if (calibrate_mode == 0) {
+                    if (LoadCalibrateMode() == 0) {
                         // 进入标定模式：舵机归中并禁用
                         ESP_LOGI("ROBOT", "Triple click: Enter calibration mode");
-                        calibrate_mode = 1;
+                        StoreCalibrateMode(1);
                         GrokiWakeCancel(GrokiWakeCancelReason::Calibration);
                         // 显示标定模式表情
                         if (display) {
@@ -205,7 +229,7 @@ void detect_triple_click() {
                         // 退出标定模式：保存零点并启用舵机
                         ESP_LOGI("ROBOT", "Triple click: Exit calibration mode");
                         WriteZeroPos();
-                        calibrate_mode = 0;
+                        StoreCalibrateMode(0);
                         EnableAllMotor(1);
                         // 恢复正常表情
                         if (display) {
@@ -244,7 +268,7 @@ void robot_control() {
     counter++;
     counter2++;
 
-    if(Action_ID==0){
+    if(LoadActionId()==0){
         move();
     }else{
         if(counter2%5 == 1||counter2%5 == 3){
@@ -254,7 +278,7 @@ void robot_control() {
     for(int i=0;i<5;i++){
         angle[i] = motor[i].DesPos;
     }
-    if(calibrate_mode == 0){
+    if(LoadCalibrateMode() == 0){
         SetMotorAngle(angle, motor_speed);
     }
     vTaskDelay(pdMS_TO_TICKS(1));
@@ -437,7 +461,7 @@ void lulu_ble_on_rx_bytes(const uint8_t* data, size_t len) {
             // Reset 动作，同样视为完全复位
             Clear_State(2);
         } else {
-            Action_ID = act;
+            StoreActionId(act);
             // 停止行走速度，让动作更清晰
             vx = 0.0f;
             vyaw = 0.0f;

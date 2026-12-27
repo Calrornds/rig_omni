@@ -4,10 +4,13 @@
 
 #include "rig_blocks_ble.h"
 
+#include "ble_remote_idle.h"
 #include "rig_blocks_link.h"
 #include "rig_repl.h"
 #include "robot.h"
 #include "robot_action.h"
+
+#include <esp_timer.h>
 
 #include <esp_heap_caps.h>
 #include <esp_log.h>
@@ -64,7 +67,7 @@ static void rig_blocks_apply() {
             vyaw = motion.vyaw;
             control_mode = motion.control_mode;
             motor_speed = static_cast<uint16_t>(motion.motor_speed);
-            Action_ID = static_cast<uint8_t>(motion.action_id);
+            StoreActionId(static_cast<uint8_t>(motion.action_id));
             break;
         case kRigEffectStop:
         case kRigEffectHalt:
@@ -72,13 +75,13 @@ static void rig_blocks_apply() {
             vyaw = 0.0f;
             control_mode = 0;
             motor_speed = 0;
-            Action_ID = 0;
+            StoreActionId(0);
             break;
         case kRigEffectWave:
             vx = 0.0f;
             vyaw = 0.0f;
             control_mode = 0;
-            Action_ID = Wave_ID;
+            StoreActionId(Wave_ID);
             break;
         default:
             break;
@@ -133,6 +136,7 @@ static int rig_blocks_access(uint16_t conn_handle, uint16_t attr_handle,
             return 0;
         }
         RigReplFeed(buf, n);
+        BleRemoteIdleNoteUse(esp_timer_get_time() / 1000);
         off = static_cast<uint16_t>(off + n);
     }
     rig_blocks_apply();
