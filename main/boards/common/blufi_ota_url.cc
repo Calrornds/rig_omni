@@ -10,10 +10,72 @@ const char* kScheme = "scheme";
 const char* kExtra = "extra";
 const char* kHost = "host";
 const char* kPath = "path";
+const char* kAllow = "allow";
 const char kPrefix[] = "https://";
 const size_t kPrefixLen = sizeof(kPrefix) - 1;
 const size_t kMaxChars = 200;
 const size_t kMaxHost = 253;
+
+std::string LowerCopy(const std::string& text) {
+    std::string out = text;
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return out;
+}
+
+std::string HostFromUrl(const char* url) {
+    if (url == nullptr || url[0] == '\0') {
+        return {};
+    }
+    std::string rest(url);
+    const size_t scheme = rest.find("://");
+    if (scheme != std::string::npos) {
+        rest = rest.substr(scheme + 3);
+    }
+    size_t authority_end = rest.size();
+    for (size_t i = 0; i < rest.size(); ++i) {
+        const char c = rest[i];
+        if (c == '/' || c == '?' || c == '#') {
+            authority_end = i;
+            break;
+        }
+    }
+    std::string authority = rest.substr(0, authority_end);
+    const size_t at = authority.rfind('@');
+    if (at != std::string::npos) {
+        authority = authority.substr(at + 1);
+    }
+    if (!authority.empty() && authority.front() == '[') {
+        const size_t end = authority.find(']');
+        if (end != std::string::npos) {
+            authority = authority.substr(1, end - 1);
+        }
+    } else {
+        const size_t colon = authority.rfind(':');
+        if (colon != std::string::npos) {
+            authority = authority.substr(0, colon);
+        }
+    }
+    return LowerCopy(authority);
+}
+
+bool HostAllowed(const std::string& host, const BlufiOtaUrlAllow& allow) {
+    const std::string want = LowerCopy(host);
+    if (want.empty()) {
+        return false;
+    }
+    const char* sources[] = {allow.config_ota_url, allow.config_websocket_url, allow.nvs_websocket_url};
+    for (const char* source : sources) {
+        const std::string allowed = HostFromUrl(source);
+        if (!allowed.empty() && allowed == want) {
+            return true;
+        }
+    }
+    return false;
+}
 
 bool IsUtf8(const uint8_t* data, size_t len) {
     size_t i = 0;
@@ -125,7 +187,7 @@ bool HasExtra(const std::string& host, const std::string& path) {
     return false;
 }
 
-const char* Parse(const uint8_t* data, size_t len, std::string* normalized) {
+const char* Parse(const uint8_t* data, size_t len, const BlufiOtaUrlAllow& allow, std::string* normalized) {
     if (data == nullptr || len == 0) return kEmpty;
     if (!IsUtf8(data, len)) return kNotUtf8;
     if (CodePoints(data, len) > kMaxChars) return kTooLong;
@@ -140,15 +202,17 @@ const char* Parse(const uint8_t* data, size_t len, std::string* normalized) {
     if (HasExtra(host, path)) return kExtra;
     if (path != "/xiaolu/ota" && path != "/xiaolu/ota/") return kPath;
     if (!HostOk(host)) return kHost;
+    if (!HostAllowed(host, allow)) return kAllow;
     *normalized = std::string(kPrefix) + host + "/xiaolu/ota/";
     return nullptr;
 }
 
 }  // namespace
 
-bool ApplyBlufiOtaUrl(const uint8_t* data, size_t len, BlufiOtaUrlStore& store, const char** reason) {
+bool ApplyBlufiOtaUrl(const uint8_t* data, size_t len, BlufiOtaUrlStore& store, const BlufiOtaUrlAllow& allow,
+                      const char** reason) {
     std::string normalized;
-    const char* why = Parse(data, len, &normalized);
+    const char* why = Parse(data, len, allow, &normalized);
     if (why != nullptr) {
         if (reason != nullptr) *reason = why;
         return false;

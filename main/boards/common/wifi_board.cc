@@ -5,6 +5,10 @@
 #include "system_info.h"
 #include "settings.h"
 #include "assets/lang_config.h"
+#include "sdkconfig.h"
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+#include "groki_wake.h"
+#endif
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -24,6 +28,20 @@
 #endif
 
 static const char *TAG = "WifiBoard";
+
+namespace {
+void ApplyDisplayEmotion(Display* display, const char* emotion) {
+    if (display == nullptr) {
+        return;
+    }
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (GrokiWakeActive() || GrokiWakeOwnsDisplay()) {
+        GrokiWakeCancel(GrokiWakeCancelReason::Interaction);
+    }
+#endif
+    display->SetEmotion(emotion);
+}
+}
 
 // Connection timeout in seconds
 static constexpr int CONNECT_TIMEOUT_SEC = 60;
@@ -123,7 +141,7 @@ void WifiBoard::OnNetworkEvent(NetworkEvent event, const std::string& data) {
                 auto display = Board::GetInstance().GetDisplay();
                 if (display) {
                     display->SetStatus(Lang::Strings::SCANNING_WIFI());
-                    display->SetEmotion("scanning");
+                    ApplyDisplayEmotion(display, "scanning");
                 }
                 // TODO: 准备好语音文件后取消注释
                 // Application::GetInstance().PlaySound(Lang::Sounds::OGG_SCANNING_WIFI());
@@ -199,7 +217,7 @@ void WifiBoard::StartWifiConfigMode() {
     Application::GetInstance().Schedule([]() {
         auto display = Board::GetInstance().GetDisplay();
         if (display) {
-            display->SetEmotion("wificonfig");
+            ApplyDisplayEmotion(display, "wificonfig");
         }
 #if CONFIG_BOARD_TYPE_TARS
         Application::GetInstance().PlaySound(Lang::Sounds::OGG_TARS_WIFICONFIG());

@@ -1,5 +1,6 @@
 #include "blufi.h"
 #include "blufi_ota_url.h"
+#include "sdkconfig.h"
 #include "settings.h"
 #include <algorithm>
 #include <cassert>
@@ -944,7 +945,21 @@ void Blufi::_handle_event(esp_blufi_cb_event_t event, esp_blufi_cb_param_t* para
                 len = static_cast<size_t>(param->custom_data.data_len);
             }
             const char* reason = nullptr;
-            if (ApplyBlufiOtaUrl(data, len, nvs, &reason)) {
+            const std::string nvs_websocket_url = Settings("websocket", false).GetString("url");
+            const char* config_ota_url = CONFIG_OTA_URL;
+#if CONFIG_FIRMWARE_REGION_OVERSEAS
+            const char* region_ota_url = "https://xl-api.luwudynamics.ai/xiaolu/ota/";
+#else
+            const char* region_ota_url = "https://xl-api.xgorobot.com/xiaolu/ota/";
+#endif
+            if (config_ota_url == nullptr || config_ota_url[0] == '\0') {
+                config_ota_url = region_ota_url;
+            }
+            BlufiOtaUrlAllow allow;
+            allow.config_ota_url = config_ota_url;
+            allow.config_websocket_url = CONFIG_WEBSOCKET_URL;
+            allow.nvs_websocket_url = nvs_websocket_url.c_str();
+            if (ApplyBlufiOtaUrl(data, len, nvs, allow, &reason)) {
                 ESP_LOGI(BLUFI_TAG, "%s", BlufiOtaUrlStoredLog());
             } else {
                 const std::string line = BlufiOtaUrlRejectedLog(reason);

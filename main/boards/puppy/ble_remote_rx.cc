@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #if defined(ESP_PLATFORM)
+#include "robot.h"
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -21,7 +22,17 @@ extern float vx;
 extern float vyaw;
 extern int control_mode;
 extern uint16_t motor_speed;
+#if !defined(ESP_PLATFORM)
 extern uint8_t Action_ID;
+#endif
+
+static void WriteActionId(uint8_t value) {
+#if defined(ESP_PLATFORM)
+    StoreActionId(value);
+#else
+    Action_ID = value;
+#endif
+}
 
 void Clear_State(uint8_t mode);
 void set_action_loop_flag(uint8_t flag);
@@ -192,7 +203,7 @@ extern "C" void ble_remote_on_rx(const uint8_t* data, size_t len) {
             vx = static_cast<float>(v * 2.2);
             control_mode = 0;
             motor_speed = 0;
-            Action_ID = 0;
+            WriteActionId(0);
             ESP_LOGI(TAG, "Set vx=%d", v);
             break;
         }
@@ -201,7 +212,7 @@ extern "C" void ble_remote_on_rx(const uint8_t* data, size_t len) {
             vyaw = static_cast<float>(w * 2.8);
             control_mode = 0;
             motor_speed = 0;
-            Action_ID = 0;
+            WriteActionId(0);
             ESP_LOGI(TAG, "Set vyaw=%d", w);
             break;
         }
@@ -215,7 +226,7 @@ extern "C" void ble_remote_on_rx(const uint8_t* data, size_t len) {
             } else if (act <= kActionNumber) {
                 static const uint8_t action_map[] = {0, kSwing, kBouncing, kNaughty, kRolling, kShaking, kSwimming};
                 uint8_t mapped_action = (act < sizeof(action_map)) ? action_map[act] : act;
-                Action_ID = mapped_action;
+                WriteActionId(mapped_action);
                 vx = 0.0f;
                 vyaw = 0.0f;
                 control_mode = 0;

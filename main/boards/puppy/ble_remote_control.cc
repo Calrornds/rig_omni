@@ -9,6 +9,8 @@
 #ifdef CONFIG_BT_NIMBLE_ENABLED
 
 #include "ble_remote_control.h"
+#include "ble_gamepad.h"
+#include "ble_remote_idle.h"
 #include "laser_safe.h"
 #include "rig_blocks_ble.h"
 
@@ -16,6 +18,7 @@
 #include <esp_log.h>
 #include <esp_mac.h>
 #include <esp_bt.h>
+#include <esp_timer.h>
 
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
@@ -46,6 +49,22 @@ static uint16_t g_char_tx_handle = 0;
 static bool g_ble_running = false;
 static bool g_ble_initialized = false;
 static char g_device_name[24] = "RIG-Puppy0000";
+static esp_timer_handle_t g_idle_timer = nullptr;
+
+static int64_t BleRemoteNowMs() {
+    return esp_timer_get_time() / 1000;
+}
+
+static void BleRemoteIdleTick(void*) {
+    if (!g_ble_running) {
+        return;
+    }
+    if (!BleRemoteIdleExpired(BleRemoteNowMs())) {
+        return;
+    }
+    ble_remote_deinit();
+    gamepad_remote_set(false);
+}
 
 // 前向声明
 static void ble_remote_advertise();
@@ -64,6 +83,7 @@ static int ble_remote_gatt_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             if (len > 0 && len <= 256) {
                 uint8_t buf[256];
                 os_mbuf_copydata(ctxt->om, 0, len, buf);
+                BleRemoteIdleNoteUse(BleRemoteNowMs());
                 ble_remote_on_rx(buf, len);
             }
         }
@@ -326,6 +346,19 @@ extern "C" bool ble_remote_init() {
     }
 
     g_ble_running = true;
+    BleRemoteIdleEnable(BleRemoteNowMs());
+    if (g_idle_timer == nullptr) {
+        esp_timer_create_args_t idle_args = {};
+        idle_args.callback = &BleRemoteIdleTick;
+        idle_args.arg = nullptr;
+        idle_args.dispatch_method = ESP_TIMER_TASK;
+        idle_args.name = "ble_remote_idle";
+        if (esp_timer_create(&idle_args, &g_idle_timer) == ESP_OK) {
+            esp_timer_start_periodic(g_idle_timer, 1000000);
+        }
+    } else {
+        esp_timer_start_periodic(g_idle_timer, 1000000);
+    }
     ESP_LOGI(TAG, "BLE remote control initialized successfully");
     return true;
 }
@@ -356,6 +389,10 @@ extern "C" void ble_remote_deinit() {
     g_saved_sync = nullptr;
     g_saved_reset = nullptr;
     g_ble_running = false;
+    BleRemoteIdleDisable();
+    if (g_idle_timer != nullptr) {
+        esp_timer_stop(g_idle_timer);
+    }
     LaserSafeForceOff();
     ESP_LOGI(TAG, "BLE remote control stopped");
 }

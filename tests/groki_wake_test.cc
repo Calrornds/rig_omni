@@ -127,6 +127,7 @@ int main() {
     unknown.battery_percent = 0;
     frame = GrokiWakeTick(0, unknown);
     Expect(frame.phase == GrokiWakePhase::Sleeping, "unknown battery does not cancel");
+    Expect(!GrokiWakeGreetingAllowed(unknown), "unknown battery blocks greeting");
 
     GrokiWakeStart(0);
     GrokiWakeTick(0, ReadyGates());
@@ -174,7 +175,7 @@ int main() {
     no_servo.servos_ready = false;
     Expect(!GrokiWakeGreetingAllowed(no_servo), "servos not ready");
     Expect(GrokiWakeGreetingAllowed(ReadyGates()), "ready greeting allowed");
-    Expect(!GrokiWakeLowBattery(unknown), "unknown battery is not low");
+    Expect(GrokiWakeLowBattery(unknown), "unknown battery is low");
     Expect(GrokiWakeLowBattery(low), "14 percent is low");
     GrokiWakeGates edge = ReadyGates();
     edge.battery_percent = 15;

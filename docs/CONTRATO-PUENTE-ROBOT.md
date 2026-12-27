@@ -138,6 +138,7 @@ Una URL válida cumple todo esto:
 - Mide como máximo 200 caracteres.
 - La ruta es `/xiaolu/ota` o `/xiaolu/ota/`.
 - El host es una IPv4 de cuatro enteros de 0 a 255, o un nombre de 1 a 253 caracteres con letras, dígitos, puntos y guiones.
+- El host coincide, sin distinguir mayúsculas, con el host de `CONFIG_OTA_URL`, o con el host de `CONFIG_WEBSOCKET_URL`, o con el host de NVS `websocket.url`. Si `CONFIG_OTA_URL` está vacío, el host de OTA de región del firmware cuenta como `CONFIG_OTA_URL`. NVS `wifi.ota_url` no entra en esa lista.
 - No trae query, fragmento, usuario, puerto ni otro esquema.
 
 Si la ruta es `/xiaolu/ota`, el firmware agrega la barra final al guardar.
@@ -146,7 +147,7 @@ Si la URL es válida, el firmware la escribe en NVS en el namespace `wifi` y la 
 
 Si el payload está vacío o la URL no es válida, el firmware no escribe `ota_url` y no la borra. El valor anterior sigue igual.
 
-Ejemplos que se aceptan: `https://192.0.2.10/xiaolu/ota/`, `https://robot.example.test/xiaolu/ota/` y `https://192.0.2.10/xiaolu/ota` (se guarda con la barra final). Se rechazan el vacío, `http://192.0.2.10/xiaolu/ota/`, `javascript:alert(1)`, `https://999.1.1.1/xiaolu/ota/`, un valor con espacios, uno de 201 caracteres o más, y una ruta distinta de `/xiaolu/ota` o `/xiaolu/ota/`.
+Ejemplos que se aceptan, cuando ese host está en la lista de arriba: `https://192.0.2.10/xiaolu/ota/`, `https://robot.example.test/xiaolu/ota/` y `https://192.0.2.10/xiaolu/ota` (se guarda con la barra final). Se rechazan el vacío, `http://192.0.2.10/xiaolu/ota/`, `javascript:alert(1)`, `https://999.1.1.1/xiaolu/ota/`, un valor con espacios, uno de 201 caracteres o más, una ruta distinta de `/xiaolu/ota` o `/xiaolu/ota/`, y un host HTTPS bien formado que no esté en esa lista.
 
 ## CONTRATO PUENTE–FIRMWARE PANTALLITA
 

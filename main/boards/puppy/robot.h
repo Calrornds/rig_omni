@@ -18,6 +18,13 @@ extern uint16_t motor_speed;
 extern int calibrate_mode;
 extern int init_flag;
 extern uint8_t Action_ID;
+
+uint8_t LoadActionId();
+void StoreActionId(uint8_t value);
+int LoadCalibrateMode();
+void StoreCalibrateMode(int value);
+uint8_t LoadMotorLoad(int index);
+void StoreMotorLoad(int index, uint8_t value);
 extern uint8_t ACTION_DONE;
 extern uint8_t actionLoop_FLAG;
 extern float angle1;
