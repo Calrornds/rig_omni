@@ -279,7 +279,7 @@ private:
         }
     }
 
-    void ReleaseWakeForEmotion() {
+    void ReleaseWakeForEmotion() override {
         if (GrokiWakeActive() || GrokiWakeOwnsDisplay()) {
             CancelWake(GrokiWakeCancelReason::Interaction);
         }
@@ -347,7 +347,7 @@ private:
                 // 检查按键是否仍被按住
                 if (board->button_press_start_time_ > 0) {
                     ESP_LOGI(TAG, "Long press detected (>1s), showing nvs_reset emotion");
-                    ReleaseWakeForEmotion();
+                    board->ReleaseWakeForEmotion();
                     if (board->display_) {
                         board->display_->SetEmotion("nvs_reset");
                     }
@@ -875,18 +875,7 @@ private:
                     }
                     return std::string("蓝牙遥控模式已经开启");
                 } else {
-                    RigPyInterrupt();
-                    rig_script_end();
-                    if (ble_remote_is_running()) {
-                        ble_remote_deinit();
-                        ESP_LOGI(TAG, "BLE remote control stopped");
-                        // 恢复表情并播放退出语音
-                        if (display_) {
-                            display_->SetEmotion("neutral");
-                        }
-                        Application::GetInstance().PlaySound(Lang::Sounds::OGG_EXIT_REMOTE());
-                    }
-                    gamepad_remote_set(false);
+                    ble_remote_exit();
                     return std::string("蓝牙遥控模式已关闭");
                 }
             });

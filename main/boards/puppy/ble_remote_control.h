@@ -21,6 +21,7 @@ bool ble_remote_init();
  * @brief 停止 BLE 遥控模式
  */
 void ble_remote_deinit();
+void ble_remote_exit();
 
 /**
  * @brief 检查 BLE 遥控模式是否运行中

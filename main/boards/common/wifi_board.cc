@@ -30,14 +30,18 @@
 static const char *TAG = "WifiBoard";
 
 namespace {
-void ApplyDisplayEmotion(Display* display, const char* emotion) {
+void ApplyDisplayEmotion(Display* display, const char* emotion, bool interrupt_wake) {
     if (display == nullptr) {
         return;
     }
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
-    if (GrokiWakeActive() || GrokiWakeOwnsDisplay()) {
-        GrokiWakeCancel(GrokiWakeCancelReason::Interaction);
+    if (interrupt_wake) {
+        Board::GetInstance().ReleaseWakeForEmotion();
+    } else if (GrokiWakeOwnsDisplay()) {
+        return;
     }
+#else
+    (void)interrupt_wake;
 #endif
     display->SetEmotion(emotion);
 }
@@ -141,7 +145,7 @@ void WifiBoard::OnNetworkEvent(NetworkEvent event, const std::string& data) {
                 auto display = Board::GetInstance().GetDisplay();
                 if (display) {
                     display->SetStatus(Lang::Strings::SCANNING_WIFI());
-                    ApplyDisplayEmotion(display, "scanning");
+                    ApplyDisplayEmotion(display, "scanning", false);
                 }
                 // TODO: 准备好语音文件后取消注释
                 // Application::GetInstance().PlaySound(Lang::Sounds::OGG_SCANNING_WIFI());
@@ -217,7 +221,7 @@ void WifiBoard::StartWifiConfigMode() {
     Application::GetInstance().Schedule([]() {
         auto display = Board::GetInstance().GetDisplay();
         if (display) {
-            ApplyDisplayEmotion(display, "wificonfig");
+            ApplyDisplayEmotion(display, "wificonfig", true);
         }
 #if CONFIG_BOARD_TYPE_TARS
         Application::GetInstance().PlaySound(Lang::Sounds::OGG_TARS_WIFICONFIG());

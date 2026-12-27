@@ -13,7 +13,14 @@
 #include "ble_remote_idle.h"
 #include "laser_safe.h"
 #include "rig_blocks_ble.h"
+#include "rig_module.h"
+#include "rig_py.h"
+#include "application.h"
+#include "board.h"
+#include "display.h"
+#include "assets/lang_config.h"
 
+#include <atomic>
 #include <cstring>
 #include <esp_log.h>
 #include <esp_mac.h>
@@ -50,9 +57,26 @@ static bool g_ble_running = false;
 static bool g_ble_initialized = false;
 static char g_device_name[24] = "RIG-Puppy0000";
 static esp_timer_handle_t g_idle_timer = nullptr;
+static std::atomic<bool> g_idle_stop_pending{false};
 
 static int64_t BleRemoteNowMs() {
     return esp_timer_get_time() / 1000;
+}
+
+extern "C" void ble_remote_exit() {
+    RigPyInterrupt();
+    rig_script_end();
+    if (ble_remote_is_running()) {
+        ble_remote_deinit();
+        ESP_LOGI(TAG, "BLE remote control stopped");
+        auto* display = Board::GetInstance().GetDisplay();
+        if (display != nullptr) {
+            display->SetEmotion("neutral");
+        }
+        Application::GetInstance().PlaySound(Lang::Sounds::OGG_EXIT_REMOTE());
+    }
+    gamepad_remote_set(false);
+    g_idle_stop_pending.store(false);
 }
 
 static void BleRemoteIdleTick(void*) {
@@ -62,8 +86,11 @@ static void BleRemoteIdleTick(void*) {
     if (!BleRemoteIdleExpired(BleRemoteNowMs())) {
         return;
     }
-    ble_remote_deinit();
-    gamepad_remote_set(false);
+    bool expected = false;
+    if (!g_idle_stop_pending.compare_exchange_strong(expected, true)) {
+        return;
+    }
+    Application::GetInstance().Schedule([]() { ble_remote_exit(); });
 }
 
 // 前向声明
@@ -427,6 +454,8 @@ extern "C" bool ble_remote_init() {
 }
 
 extern "C" void ble_remote_deinit() {}
+
+extern "C" void ble_remote_exit() {}
 
 extern "C" bool ble_remote_is_running() {
     return false;
