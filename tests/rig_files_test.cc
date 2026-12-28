@@ -1,6 +1,10 @@
+#include "dog_move.h"
 #include "rig_files.h"
 #include "rig_py.h"
 #include "rig_repl.h"
+
+float vx = 0;
+float vyaw = 0;
 
 #include <fstream>
 #include <iostream>
@@ -523,6 +527,21 @@ int main() {
         }
     }
     Expect(clean, "startup does not reference rig_files");
+
+    RigReplReset();
+    DogMoveCommand(0, 22.0f, -28.0f, 300, &vx, &vyaw);
+    const uint8_t ctrl_c = 0x03;
+    RigReplFeed(&ctrl_c, 1);
+    Expect(vx == 0.0f && vyaw == 0.0f, "ctrl-c zeros published speed before apply");
+    Expect(RigReplMotionNow().vx == 0.0f && RigReplMotionNow().vyaw == 0.0f, "ctrl-c still zeros repl motion");
+
+    DogMoveCommand(0, 22.0f, -28.0f, 300, &vx, &vyaw);
+    RigReplReset();
+    Expect(vx == 0.0f && vyaw == 0.0f, "repl reset zeros published speed");
+
+    DogMoveCommand(0, 22.0f, -28.0f, 300, &vx, &vyaw);
+    RigReplOnDisconnect();
+    Expect(vx == 0.0f && vyaw == 0.0f, "repl disconnect zeros published speed");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";

@@ -4,6 +4,9 @@
 #include "rig_files.h"
 #include "rig_py.h"
 
+extern float vx;
+extern float vyaw;
+
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -99,7 +102,7 @@ void Touch(int effect) {
 }
 
 void HaltMotion() {
-    DogMoveCancel();
+    DogMoveCancel(&vx, &vyaw);
     motion.vx = 0.0f;
     motion.vyaw = 0.0f;
     motion.control_mode = 0;
@@ -260,7 +263,7 @@ void RigReplReset() {
         pending.clear();
     }
     motion = {};
-    DogMoveCancel();
+    DogMoveCancel(&vx, &vyaw);
     RigPyInit();
     RigFsUseDeviceStore();
     RigFsRegister();
@@ -298,7 +301,7 @@ void RigReplOnSubscribe() {
 void RigReplOnDisconnect() {
     RigPyInterrupt();
     bool repl_move = motion.effect == kRigEffectForward || motion.effect == kRigEffectWave;
-    DogMoveCancel();
+    DogMoveCancel(&vx, &vyaw);
     {
         std::lock_guard<std::mutex> lock(pending_mu);
         mode = Mode::Normal;

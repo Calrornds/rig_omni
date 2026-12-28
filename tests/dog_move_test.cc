@@ -157,9 +157,10 @@ void TestWriterSourcesCancelBeforeWrite() {
     const std::string module = ReadRepoFile("main/boards/puppy/rig_module.cc");
     const std::string gamepad = ReadRepoFile("main/boards/puppy/ble_gamepad.cc");
     const std::string board = ReadRepoFile("main/boards/puppy/puppy_board.cc");
+    const std::string repl = ReadRepoFile("main/boards/puppy/rig_repl.cc");
     Expect(!remote.empty() && !blocks.empty() && !robot.empty() && !action.empty() && !safety.empty() &&
                !safety_h.empty() && !safety_test.empty() && !module.empty() && !gamepad.empty() &&
-               !board.empty(),
+               !board.empty() && !repl.empty(),
            "move writer sources are readable");
 
     const std::string remote_rx = SliceBetween(remote, "void ble_remote_on_rx(", "");
@@ -226,6 +227,15 @@ void TestWriterSourcesCancelBeforeWrite() {
     Expect(board.find("DogMoveTick(") != std::string::npos, "firmware still stops with DogMoveTick");
     Expect(board.find("DogMoveTick(esp_timer_get_time() / 1000, &vx, &vyaw)") != std::string::npos,
            "firmware tick writes the stop under the same lock");
+    Expect(SliceBetween(repl, "void HaltMotion()", "std::string Trim").find("DogMoveCancel(&vx, &vyaw)") !=
+               std::string::npos,
+           "HaltMotion writes zeros under the DogMove lock");
+    Expect(SliceBetween(repl, "void RigReplReset()", "void RigReplSetNotifyMax").find("DogMoveCancel(&vx, &vyaw)") !=
+               std::string::npos,
+           "repl reset writes zeros under the DogMove lock");
+    Expect(SliceBetween(repl, "void RigReplOnDisconnect()", "void RigReplFeed").find("DogMoveCancel(&vx, &vyaw)") !=
+               std::string::npos,
+           "repl disconnect writes zeros under the DogMove lock");
 }
 
 void TestReplaceCancelsPreviousDeadline() {

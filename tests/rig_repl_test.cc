@@ -2,6 +2,9 @@
 #include "rig_blocks_ble.h"
 #include "rig_py.h"
 
+float vx = 0;
+float vyaw = 0;
+
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
