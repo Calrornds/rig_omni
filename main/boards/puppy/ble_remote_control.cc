@@ -69,6 +69,7 @@ extern "C" void ble_remote_exit() {
     if (ble_remote_is_running()) {
         ble_remote_deinit();
         ESP_LOGI(TAG, "BLE remote control stopped");
+        Board::GetInstance().ReleaseWakeForEmotion();
         auto* display = Board::GetInstance().GetDisplay();
         if (display != nullptr) {
             display->SetEmotion("neutral");

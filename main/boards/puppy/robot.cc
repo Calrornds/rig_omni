@@ -17,7 +17,6 @@
 #include "application.h"
 #include "board.h"
 #include "display.h"
-#include "groki_wake.h"
 
 static const char* TAG = "ROBOT";
 
@@ -214,7 +213,7 @@ void detect_triple_click() {
                         // 进入标定模式：舵机归中并禁用
                         ESP_LOGI("ROBOT", "Triple click: Enter calibration mode");
                         StoreCalibrateMode(1);
-                        GrokiWakeCancel(GrokiWakeCancelReason::Calibration);
+                        Board::GetInstance().ReleaseWakeForEmotion();
                         // 显示标定模式表情
                         if (display) {
                             display->SetEmotion("calibration");
@@ -232,6 +231,7 @@ void detect_triple_click() {
                         StoreCalibrateMode(0);
                         EnableAllMotor(1);
                         // 恢复正常表情
+                        Board::GetInstance().ReleaseWakeForEmotion();
                         if (display) {
                             display->SetEmotion("neutral");
                         }

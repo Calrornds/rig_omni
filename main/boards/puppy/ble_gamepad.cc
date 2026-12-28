@@ -16,7 +16,7 @@
 #include "laser_safe.h"
 #include "dog_move.h"
 #include "robot.h"
-#include "groki_wake.h"
+#include "board.h"
 #include "robot_action.h"
 #include "system_info.h"
 
@@ -164,7 +164,7 @@ void ApplyReport(const uint8_t* data, size_t len) {
                   effect.shaking || effect.reset;
     bool driving = effect.dog_vx != 0 || effect.dog_vyaw != 0;
     if (action || driving || effect.laser) {
-        GrokiWakeCancel(GrokiWakeCancelReason::Interaction);
+        Board::GetInstance().ReleaseWakeForEmotion();
     }
     if (EngageGait(was_stopped, !action && driving)) {
         control_mode = 0;

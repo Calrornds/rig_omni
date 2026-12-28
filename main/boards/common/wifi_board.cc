@@ -6,9 +6,7 @@
 #include "settings.h"
 #include "assets/lang_config.h"
 #include "sdkconfig.h"
-#if defined(CONFIG_BOARD_TYPE_PUPPY)
-#include "groki_wake.h"
-#endif
+#include "display_emotion.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -28,24 +26,6 @@
 #endif
 
 static const char *TAG = "WifiBoard";
-
-namespace {
-void ApplyDisplayEmotion(Display* display, const char* emotion, bool interrupt_wake) {
-    if (display == nullptr) {
-        return;
-    }
-#if defined(CONFIG_BOARD_TYPE_PUPPY)
-    if (interrupt_wake) {
-        Board::GetInstance().ReleaseWakeForEmotion();
-    } else if (GrokiWakeOwnsDisplay()) {
-        return;
-    }
-#else
-    (void)interrupt_wake;
-#endif
-    display->SetEmotion(emotion);
-}
-}
 
 // Connection timeout in seconds
 static constexpr int CONNECT_TIMEOUT_SEC = 60;
