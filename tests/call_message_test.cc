@@ -1,8 +1,11 @@
 #include "call_message.h"
 
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <sstream>
+#include <string>
 #include <type_traits>
 #include <utility>
 
@@ -84,6 +87,45 @@ void Expect(bool condition, const char* name) {
     failures++;
 }
 
+std::string ReadFile(const char* path) {
+    std::ifstream in(path);
+    if (!in) {
+        return {};
+    }
+    std::ostringstream out;
+    out << in.rdbuf();
+    return out.str();
+}
+
+std::string ReadRepoFile(const char* relative) {
+    std::string direct = ReadFile(relative);
+    if (!direct.empty()) {
+        return direct;
+    }
+    std::string nested = std::string("../") + relative;
+    return ReadFile(nested.c_str());
+}
+
+std::string SliceBetween(const std::string& text, const char* start, const char* end) {
+    auto from = text.find(start);
+    if (from == std::string::npos) {
+        return {};
+    }
+    auto to = text.find(end, from);
+    if (to == std::string::npos) {
+        return text.substr(from);
+    }
+    return text.substr(from, to - from);
+}
+
+int CountNeedle(const std::string& text, const char* needle) {
+    int count = 0;
+    for (size_t pos = 0; (pos = text.find(needle, pos)) != std::string::npos; pos += 1) {
+        count++;
+    }
+    return count;
+}
+
 }  // namespace
 
 int main() {
@@ -93,33 +135,84 @@ int main() {
     Expect(ClassifyBridgeControl("call", nullptr), BridgeControl::kIgnore, "call without state");
     Expect(ClassifyBridgeControl("keepalive", nullptr), BridgeControl::kKeepalive, "keepalive");
 
+    auto closed = []() { return false; };
+    auto opened = []() { return true; };
     IdleOpenInput due;
     due.enabled = true;
     due.state = kDeviceStateIdle;
-    Expect(PlanIdleOpen(due) == IdleOpenPlace::kOffMainLoop, "idle retry opens off the main loop");
+    Expect(PlanIdleOpen(due, closed) == IdleOpenPlace::kOffMainLoop, "idle retry opens off the main loop");
     IdleOpenInput inflight = due;
     inflight.open_in_flight = true;
-    Expect(PlanIdleOpen(inflight) == IdleOpenPlace::kSkip, "an open already running is not started again");
-    IdleOpenInput open_channel = due;
-    open_channel.channel_open = true;
-    Expect(PlanIdleOpen(open_channel) == IdleOpenPlace::kTrackOpen, "an open channel is tracked");
+    Expect(PlanIdleOpen(inflight, closed) == IdleOpenPlace::kSkip, "an open already running is not started again");
+    Expect(PlanIdleOpen(due, opened) == IdleOpenPlace::kTrackOpen, "an open channel is tracked");
     IdleOpenInput was_open = due;
     was_open.session_was_open = true;
-    Expect(PlanIdleOpen(was_open) == IdleOpenPlace::kRearm, "a dropped session rearms the retry");
+    Expect(PlanIdleOpen(was_open, closed) == IdleOpenPlace::kRearm, "a dropped session rearms the retry");
     IdleOpenInput waiting = due;
     waiting.retry_wait = 5;
-    Expect(PlanIdleOpen(waiting) == IdleOpenPlace::kWait, "a retry wait above one tick waits");
+    Expect(PlanIdleOpen(waiting, closed) == IdleOpenPlace::kWait, "a retry wait above one tick waits");
     IdleOpenInput last_wait = due;
     last_wait.retry_wait = 1;
-    Expect(PlanIdleOpen(last_wait) == IdleOpenPlace::kOffMainLoop, "the last retry tick opens off the main loop");
+    Expect(PlanIdleOpen(last_wait, closed) == IdleOpenPlace::kOffMainLoop, "the last retry tick opens off the main loop");
     IdleOpenInput listening = due;
     listening.state = kDeviceStateListening;
-    Expect(PlanIdleOpen(listening) == IdleOpenPlace::kRearm, "listening without a channel rearms");
+    Expect(PlanIdleOpen(listening, closed) == IdleOpenPlace::kRearm, "listening without a channel rearms");
     IdleOpenInput connecting = due;
     connecting.state = kDeviceStateConnecting;
-    Expect(PlanIdleOpen(connecting) == IdleOpenPlace::kSkip, "connecting does not start an idle open");
-    Expect(TouchWhileOpeningIdle(true) == ChannelTouch::kLeave, "chat leaves while idle open holds the channel");
-    Expect(TouchWhileOpeningIdle(false) == ChannelTouch::kProceed, "chat proceeds when no idle open is running");
+    Expect(PlanIdleOpen(connecting, closed) == IdleOpenPlace::kSkip, "connecting does not start an idle open");
+    Expect(IdleOpenHoldsChannel(true), "chat leaves while idle open holds the channel");
+    Expect(!IdleOpenHoldsChannel(false), "chat proceeds when no idle open is running");
+
+    int reads = 0;
+    auto counted = [&]() {
+        reads++;
+        return false;
+    };
+    IdleOpenInput disabled = due;
+    disabled.enabled = false;
+    Expect(PlanIdleOpen(disabled, counted) == IdleOpenPlace::kSkip && reads == 0,
+           "a disabled idle open does not read the channel");
+    reads = 0;
+    Expect(PlanIdleOpen(inflight, counted) == IdleOpenPlace::kSkip && reads == 0,
+           "an open already running does not read the channel");
+    reads = 0;
+    Expect(PlanIdleOpen(connecting, counted) == IdleOpenPlace::kSkip && reads == 0,
+           "connecting does not read the channel");
+    reads = 0;
+    Expect(PlanIdleOpen(due, counted) == IdleOpenPlace::kOffMainLoop && reads == 1,
+           "idle with guards passed reads the channel once");
+    reads = 0;
+    Expect(PlanIdleOpen(listening, counted) == IdleOpenPlace::kRearm && reads == 1,
+           "listening with guards passed reads the channel once");
+    reads = 0;
+    IdleOpenInput speaking = due;
+    speaking.state = kDeviceStateSpeaking;
+    Expect(PlanIdleOpen(speaking, counted) == IdleOpenPlace::kRearm && reads == 1,
+           "speaking with guards passed reads the channel once");
+
+    const std::string application = ReadRepoFile("main/application.cc");
+    const std::string policy = ReadRepoFile("main/protocols/session_policy.h");
+    Expect(!application.empty() && !policy.empty(), "idle session sources are readable");
+    Expect(application.find("TouchWhileOpeningIdle") == std::string::npos,
+           "application.cc does not compare TouchWhileOpeningIdle");
+    Expect(application.find("ChannelTouch") == std::string::npos, "application.cc does not name ChannelTouch");
+    Expect(application.find("if (opening_idle_session_.load())") == std::string::npos,
+           "application.cc does not branch on a raw idle-open flag");
+    Expect(application.find("|| opening_idle_session_.load()") == std::string::npos,
+           "application.cc does not fold a raw idle-open flag into another condition");
+    Expect(CountNeedle(application, "IdleOpenHoldsChannel(") >= 16,
+           "application.cc asks the single idle-open predicate at every former site");
+    const std::string maintain = SliceBetween(application, "void Application::MaintainIdleSession()",
+                                              "void Application::BeginCallListening()");
+    Expect(!maintain.empty(), "MaintainIdleSession is present");
+    Expect(maintain.find("open_input.enabled && !open_input.open_in_flight") == std::string::npos,
+           "MaintainIdleSession does not repeat the enabled and in-flight guards");
+    Expect(maintain.find("kDeviceStateListening") == std::string::npos &&
+               maintain.find("kDeviceStateSpeaking") == std::string::npos,
+           "MaintainIdleSession does not repeat the idle-open state guard");
+    Expect(policy.find("IdleOpenHoldsChannel") != std::string::npos, "session policy owns the idle-open predicate");
+    Expect(policy.find("TouchWhileOpeningIdle") == std::string::npos, "session policy drops the two-value wrapper");
+    Expect(policy.find("ChannelTouch") == std::string::npos, "session policy drops ChannelTouch");
     Expect(!CallStopLeaves(false), "call stop leaves a local conversation alone");
     Expect(CallStopLeaves(true), "call stop leaves a remote call");
     Expect(WakeContinuesOnOpenIdle(kDeviceStateIdle, true), "wake word continues when idle already has a channel");
