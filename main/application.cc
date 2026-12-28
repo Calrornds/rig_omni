@@ -12,8 +12,8 @@
 #include "ota_policy.h"
 #include "session_policy.h"
 #include "speaker_palette.h"
+#include "display_emotion.h"
 #if CONFIG_BOARD_TYPE_PUPPY
-#include "groki_wake.h"
 #include "pantallita.h"
 #endif
 
@@ -30,28 +30,8 @@
 namespace {
 PublishedIdleChannel idle_open_channel;
 
-void ApplyDisplayEmotion(Display* display, const char* emotion, bool interrupt_wake) {
-    if (display == nullptr) {
-        return;
-    }
-#if defined(CONFIG_BOARD_TYPE_PUPPY)
-    if (interrupt_wake) {
-        Board::GetInstance().ReleaseWakeForEmotion();
-    } else if (GrokiWakeOwnsDisplay()) {
-        return;
-    }
-#else
-    (void)interrupt_wake;
-#endif
-    display->SetEmotion(emotion);
-}
-
 void ApplyRoutineDisplayEmotion(Display* display, const char* emotion) {
     ApplyDisplayEmotion(display, emotion, false);
-}
-
-void ApplyDisplayEmotion(Display* display, const char* emotion) {
-    ApplyDisplayEmotion(display, emotion, true);
 }
 }
 

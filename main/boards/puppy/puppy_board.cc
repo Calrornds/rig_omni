@@ -222,7 +222,7 @@ private:
     }
 
     void FinishWakeWithoutTimer() {
-        GrokiWakeCancel(GrokiWakeCancelReason::Interaction);
+        CancelWake(GrokiWakeCancelReason::Interaction);
         if (display_ != nullptr) {
             display_->SetEmotion("neutral");
         }
@@ -408,6 +408,7 @@ private:
                 } else if (nvs_reset_emotion_shown_) {
                     // 未达到重置时间，但已显示了表情，恢复正常表情
                     ESP_LOGI(TAG, "Long press cancelled, restoring emotion");
+                    ReleaseWakeForEmotion();
                     if (display_) {
                         display_->SetEmotion("neutral");
                     }
@@ -1111,6 +1112,7 @@ private:
             PantallitaClearDirty();
             return;
         }
+        ReleaseWakeForEmotion();
         if (PantallitaDirty() || !display_->CanvasVisible()) {
             uint16_t* copy = static_cast<uint16_t*>(
                 heap_caps_malloc(kPantallitaWidth * kPantallitaHeight * sizeof(uint16_t),
