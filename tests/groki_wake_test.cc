@@ -2,7 +2,10 @@
 
 #include <atomic>
 #include <cstring>
+#include <fstream>
 #include <iostream>
+#include <sstream>
+#include <string>
 #include <thread>
 
 namespace {
@@ -41,6 +44,50 @@ GrokiWakeGates InitGates() {
 
 bool EmotionIs(const GrokiWakeFrame& frame, const char* name) {
     return frame.apply_emotion && frame.emotion != nullptr && std::strcmp(frame.emotion, name) == 0;
+}
+
+std::string ReadFile(const char* path) {
+    std::ifstream in(path);
+    if (!in) {
+        return {};
+    }
+    std::ostringstream out;
+    out << in.rdbuf();
+    return out.str();
+}
+
+std::string ReadRepoFile(const char* relative) {
+    std::string direct = ReadFile(relative);
+    if (!direct.empty()) {
+        return direct;
+    }
+    std::string nested = std::string("../") + relative;
+    return ReadFile(nested.c_str());
+}
+
+std::string SliceBetween(const std::string& text, const char* start, const char* end) {
+    auto from = text.find(start);
+    if (from == std::string::npos) {
+        return {};
+    }
+    auto to = text.find(end, from);
+    if (to == std::string::npos) {
+        return text.substr(from);
+    }
+    return text.substr(from, to - from);
+}
+
+int CountNeedle(const std::string& text, const char* needle) {
+    int count = 0;
+    for (size_t pos = 0; (pos = text.find(needle, pos)) != std::string::npos; pos += 1) {
+        count++;
+    }
+    return count;
+}
+
+bool HasUniqueCancel(const std::string& text) {
+    return text.find("ReleaseWakeForEmotion") != std::string::npos ||
+           text.find("CancelWake(") != std::string::npos;
 }
 
 }  // namespace
@@ -255,6 +302,102 @@ int main() {
     Expect(greet_races.load() == 1, "concurrent ticks greet once");
     GrokiWakeCancel(GrokiWakeCancelReason::Stop);
     Expect(!GrokiWakeActive(), "concurrent cancel leaves idle wake");
+
+    GrokiWakeStart(0);
+    GrokiWakeTick(0, ReadyGates());
+    GrokiWakeCancel(GrokiWakeCancelReason::Interaction);
+    frame = GrokiWakeTick(kGrokiWakeSleepEndMs, ReadyGates());
+    Expect(!frame.apply_emotion && !GrokiWakeActive() && !GrokiWakeOwnsDisplay(),
+           "cancelled wake does not paint over the next face");
+
+    const std::string application = ReadRepoFile("main/application.cc");
+    const std::string wifi_board = ReadRepoFile("main/boards/common/wifi_board.cc");
+    const std::string display_emotion = ReadRepoFile("main/boards/common/display_emotion.h");
+    const std::string robot = ReadRepoFile("main/boards/puppy/robot.cc");
+    const std::string remote = ReadRepoFile("main/boards/puppy/ble_remote_control.cc");
+    const std::string gamepad = ReadRepoFile("main/boards/puppy/ble_gamepad.cc");
+    const std::string puppy_board = ReadRepoFile("main/boards/puppy/puppy_board.cc");
+    Expect(!application.empty() && !wifi_board.empty() && !robot.empty() && !remote.empty() &&
+               !gamepad.empty() && !puppy_board.empty(),
+           "face and wake sources are readable");
+
+    const int apply_defs = CountNeedle(application, "void ApplyDisplayEmotion(") +
+                           CountNeedle(wifi_board, "void ApplyDisplayEmotion(") +
+                           CountNeedle(display_emotion, "inline void ApplyDisplayEmotion(");
+    Expect(apply_defs == 1, "one ApplyDisplayEmotion definition");
+    Expect(application.find("void ApplyDisplayEmotion(") == std::string::npos,
+           "application.cc calls the shared ApplyDisplayEmotion");
+    Expect(wifi_board.find("void ApplyDisplayEmotion(") == std::string::npos,
+           "wifi_board.cc calls the shared ApplyDisplayEmotion");
+    Expect(application.find("ApplyDisplayEmotion(") != std::string::npos &&
+               wifi_board.find("ApplyDisplayEmotion(") != std::string::npos,
+           "application.cc and wifi_board.cc still paint through ApplyDisplayEmotion");
+
+    const std::string triple = SliceBetween(robot, "void detect_triple_click()", "if (level == 1 && button_pressed)");
+    Expect(!triple.empty(), "triple click calibration path is present");
+    Expect(triple.find("GrokiWakeCancel(") == std::string::npos,
+           "triple click does not cancel wake outside the unique path");
+    Expect(HasUniqueCancel(triple), "triple click cancels wake on the unique path");
+    Expect(triple.find("SetEmotion(\"calibration\")") != std::string::npos,
+           "triple click still paints calibration after cancel");
+    Expect(triple.find("SetEmotion(\"neutral\")") != std::string::npos,
+           "leaving calibration still paints neutral");
+    const auto leave_cal = triple.find("StoreCalibrateMode(0)");
+    const auto leave_paint = triple.find("SetEmotion(\"neutral\")");
+    Expect(leave_cal != std::string::npos && leave_paint != std::string::npos &&
+               HasUniqueCancel(triple.substr(leave_cal, leave_paint - leave_cal)),
+           "leaving calibration cancels wake before painting neutral");
+
+    const std::string remote_exit = SliceBetween(remote, "void ble_remote_exit()", "gamepad_remote_set(false)");
+    Expect(!remote_exit.empty(), "remote exit path is present");
+    Expect(HasUniqueCancel(remote_exit), "remote exit cancels wake on the unique path");
+    Expect(remote_exit.find("SetEmotion(\"neutral\")") != std::string::npos,
+           "remote exit still paints neutral");
+
+    Expect(gamepad.find("GrokiWakeCancel(") == std::string::npos,
+           "gamepad does not cancel wake outside the unique path");
+    Expect(gamepad.find("ReleaseWakeForEmotion") != std::string::npos,
+           "gamepad cancels wake on the unique path");
+
+    const std::string finish = SliceBetween(puppy_board, "void FinishWakeWithoutTimer()",
+                                            "void StartWakeSequence()");
+    Expect(!finish.empty(), "FinishWakeWithoutTimer is present");
+    Expect(finish.find("GrokiWakeCancel(") == std::string::npos,
+           "finish without timer does not cancel wake outside the unique path");
+    Expect(HasUniqueCancel(finish), "finish without timer cancels wake on the unique path");
+    Expect(finish.find("SetEmotion(\"neutral\")") != std::string::npos,
+           "finish without timer still paints neutral");
+
+    const std::string restore = SliceBetween(puppy_board, "Long press cancelled, restoring emotion",
+                                             "button_press_start_time_ = 0");
+    Expect(!restore.empty(), "long press restore path is present");
+    Expect(HasUniqueCancel(restore), "long press restore cancels wake on the unique path");
+    Expect(restore.find("SetEmotion(\"neutral\")") != std::string::npos,
+           "long press restore still paints neutral");
+
+    const std::string canvas = SliceBetween(puppy_board, "self.screen.canvas_show",
+                                            "self.screen.canvas_close");
+    const std::string game = SliceBetween(puppy_board, "self.screen.game_start",
+                                          "self.screen.game_control");
+    const std::string tiles = SliceBetween(puppy_board, "self.screen.tiles_show",
+                                           "void SyncPantallitaDisplayLocked()");
+    const std::string sync = SliceBetween(puppy_board, "void SyncPantallitaDisplayLocked()",
+                                          "void StartPantallitaRuntime()");
+    Expect(!canvas.empty() && !game.empty() && !tiles.empty() && !sync.empty(),
+           "pantallita open paths are present");
+    Expect(HasUniqueCancel(canvas) || HasUniqueCancel(sync),
+           "opening the canvas cancels wake on the unique path");
+    Expect(HasUniqueCancel(game) || HasUniqueCancel(sync),
+           "opening the game cancels wake on the unique path");
+    Expect(HasUniqueCancel(tiles) || HasUniqueCancel(sync),
+           "opening tiles cancels wake on the unique path");
+
+    const std::string cancel_wake = SliceBetween(puppy_board, "void CancelWake(GrokiWakeCancelReason reason)",
+                                                 "void ReleaseWakeForEmotion()");
+    Expect(!cancel_wake.empty() &&
+               CountNeedle(puppy_board, "GrokiWakeCancel(") == CountNeedle(cancel_wake, "GrokiWakeCancel(") &&
+               CountNeedle(cancel_wake, "GrokiWakeCancel(") == 1,
+           "puppy_board cancels the coordinator only inside CancelWake");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";
