@@ -68,21 +68,7 @@ int RigSafetyMoveLimitMs() {
 }
 
 void RigSafetyCommandMove(int64_t now_ms, float vx, float vyaw, float* out_vx, float* out_vyaw) {
-    DogMoveSample sample = DogMoveCommand(now_ms, vx, vyaw, kRigScriptMoveLimitMs);
-    if (out_vx != nullptr) {
-        *out_vx = sample.vx;
-    }
-    if (out_vyaw != nullptr) {
-        *out_vyaw = sample.vyaw;
-    }
-}
-
-bool RigSafetyPollStop(int64_t now_ms, float* vx, float* vyaw) {
-    DogMoveSample sample = DogMoveTick(now_ms);
-    if (!sample.write_stop || vx == nullptr || vyaw == nullptr) {
-        return false;
-    }
-    return DogMoveWriteStopIfCurrent(sample.epoch, vx, vyaw);
+    DogMoveCommand(now_ms, vx, vyaw, kRigScriptMoveLimitMs, out_vx, out_vyaw);
 }
 
 RigBootClick RigSafetyBootClick(bool script_running) {

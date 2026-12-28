@@ -146,9 +146,7 @@ bool AdvertisesHid(const ble_hs_adv_fields* fields) {
 }
 
 void Deadman() {
-    DogMoveCancel();
-    vx = 0.0f;
-    vyaw = 0.0f;
+    DogMoveCancel(&vx, &vyaw);
     LaserSafeForceOff();
     g_pad_laser = false;
     g_memory = {};
@@ -172,9 +170,7 @@ void ApplyReport(const uint8_t* data, size_t len) {
     }
     if (effect.stop || effect.wave || effect.sit || effect.hug || effect.stretch ||
         effect.shaking || effect.reset) {
-        DogMoveCancel();
-        vx = 0.0f;
-        vyaw = 0.0f;
+        DogMoveCancel(&vx, &vyaw);
         if (effect.wave) {
             StoreActionId(Wave_ID);
         } else if (effect.sit) {
@@ -196,9 +192,7 @@ void ApplyReport(const uint8_t* data, size_t len) {
         int scaled_vx = 0;
         int scaled_vyaw = 0;
         XboxBleScale(effect.dog_vx, effect.dog_vyaw, &scaled_vx, &scaled_vyaw);
-        DogMoveCancel();
-        vx = (float)scaled_vx;
-        vyaw = (float)scaled_vyaw;
+        DogMoveWrite(&vx, &vyaw, (float)scaled_vx, (float)scaled_vyaw);
     }
     if (effect.laser) {
         LaserSafeSetLevel(1);

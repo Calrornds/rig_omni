@@ -1,14 +1,17 @@
 #include "ble_remote_control.h"
+#include "dog_move.h"
 #include "rig_host.h"
 #include "rig_module.h"
 #include "rig_py.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 float vx = 0;
@@ -26,6 +29,7 @@ void Clear_State(uint8_t mode) {
 void set_action_loop_flag(uint8_t) {}
 
 extern "C" void ble_remote_send(const uint8_t*, size_t) {}
+void ble_remote_set_tick_ms(uint32_t ms);
 
 namespace {
 
@@ -449,6 +453,136 @@ int main() {
     vx = 0;
     ble_remote_on_rx(packet, sizeof(packet));
     Expect(vx != 0, "remote moves when idle");
+
+    auto RemotePacket = [](uint8_t addr, uint8_t value, uint8_t out[9]) {
+        out[0] = 0x55;
+        out[1] = 0x00;
+        out[2] = 0x09;
+        out[3] = 0x01;
+        out[4] = addr;
+        out[5] = value;
+        uint32_t sum = 0x09 + 0x01 + addr + value;
+        out[6] = static_cast<uint8_t>(0xFF - (sum & 0xFF));
+        out[7] = 0x00;
+        out[8] = 0xAA;
+    };
+    auto ApplyStop = [](int64_t now_ms) { DogMoveTick(now_ms, &vx, &vyaw); };
+    auto ArmTimed = []() {
+        DogMoveCancel();
+        DogMoveCommand(0, 22.0f, -28.0f, 300, &vx, &vyaw);
+    };
+
+    uint8_t vx_packet[9];
+    uint8_t yaw_packet[9];
+    uint8_t action_packet[9];
+    RemotePacket(0x30, 0xFF, vx_packet);
+    RemotePacket(0x32, 0xFF, yaw_packet);
+    RemotePacket(0x3E, 0x01, action_packet);
+
+    DogMoveCancel();
+    vx = 0;
+    vyaw = 40;
+    ble_remote_on_rx(vx_packet, sizeof(vx_packet));
+    Expect(vx == static_cast<float>(100 * 2.2) && vyaw == 40, "remote vx keeps vyaw when no plan is active");
+    vx = 11;
+    vyaw = 0;
+    ble_remote_on_rx(yaw_packet, sizeof(yaw_packet));
+    Expect(vx == 11 && vyaw == static_cast<float>(100 * 2.8), "remote vyaw keeps vx when no plan is active");
+
+    ArmTimed();
+    ble_remote_on_rx(vx_packet, sizeof(vx_packet));
+    ApplyStop(300);
+    Expect(vx == static_cast<float>(100 * 2.2), "remote vx survives the old DogMove deadline");
+    Expect(vyaw == 0.0f, "remote vx does not leave the cancelled plan yaw running");
+
+    ArmTimed();
+    ble_remote_on_rx(yaw_packet, sizeof(yaw_packet));
+    ApplyStop(300);
+    Expect(vyaw == static_cast<float>(100 * 2.8), "remote vyaw survives the old DogMove deadline");
+    Expect(vx == 0.0f, "remote vyaw does not leave the cancelled plan vx running");
+
+    ArmTimed();
+    ble_remote_on_rx(action_packet, sizeof(action_packet));
+    ApplyStop(300);
+    Expect(vx == 0.0f && vyaw == 0.0f, "remote action stop stays stopped after the old deadline");
+
+    ArmTimed();
+    ApplyStop(300);
+    Expect(vx == 0.0f && vyaw == 0.0f, "DogMove deadline still stops when the remote did not write");
+
+    ArmTimed();
+    DogMoveSample expired = DogMoveTick(300);
+    ble_remote_on_rx(vx_packet, sizeof(vx_packet));
+    if (expired.write_stop) {
+        DogMoveWriteStopIfCurrent(expired.epoch, &vx, &vyaw);
+    }
+    Expect(vx == static_cast<float>(100 * 2.2), "remote vx after tick keeps the new vx");
+    Expect(vyaw == 0.0f, "remote vx after tick zeros the plan yaw");
+
+    ArmTimed();
+    expired = DogMoveTick(300);
+    ble_remote_on_rx(yaw_packet, sizeof(yaw_packet));
+    if (expired.write_stop) {
+        DogMoveWriteStopIfCurrent(expired.epoch, &vx, &vyaw);
+    }
+    Expect(vyaw == static_cast<float>(100 * 2.8), "remote vyaw after tick keeps the new yaw");
+    Expect(vx == 0.0f, "remote vyaw after tick zeros the plan vx");
+
+    bool gap_ok = true;
+    for (int i = 0; i < 8000; ++i) {
+        DogMoveCancel();
+        vx = 0.0f;
+        vyaw = 0.0f;
+        std::atomic<int> ready{0};
+        std::thread mover([&]() {
+            ready.fetch_add(1);
+            while (ready.load() < 2) {
+            }
+            int mode = 0;
+            uint16_t speed = 0;
+            rig_tool_dog_move(10, 10, 300, 0, &vx, &vyaw, &mode, &speed);
+        });
+        std::thread stopper([&]() {
+            ready.fetch_add(1);
+            while (ready.load() < 2) {
+            }
+            ble_remote_on_rx(action_packet, sizeof(action_packet));
+        });
+        mover.join();
+        stopper.join();
+        DogMoveSample live = DogMoveTick(0);
+        bool published = vx != 0.0f || vyaw != 0.0f;
+        bool plan_holds = live.vx == vx && live.vyaw == vyaw && (live.vx != 0.0f || live.vyaw != 0.0f);
+        if (published && !plan_holds) {
+            gap_ok = false;
+            break;
+        }
+        if (!published && (live.vx != 0.0f || live.vyaw != 0.0f)) {
+            gap_ok = false;
+            break;
+        }
+    }
+    Expect(gap_ok, "a remote stop during dog move never leaves speed without a plan");
+
+    uint8_t idle_packet[9];
+    RemotePacket(0x35, 0x00, idle_packet);
+    ble_remote_set_tick_ms(1);
+    ble_remote_on_rx(yaw_packet, sizeof(yaw_packet));
+    ArmTimed();
+    ble_remote_set_tick_ms(302);
+    ble_remote_on_rx(idle_packet, sizeof(idle_packet));
+    Expect(vx == 0.0f && vyaw == 0.0f, "a non-movement packet after the turn timeout stops both axes of a live plan");
+
+    DogMoveCancel();
+    vx = 11.0f;
+    vyaw = 0.0f;
+    ble_remote_set_tick_ms(1);
+    ble_remote_on_rx(yaw_packet, sizeof(yaw_packet));
+    vx = 11.0f;
+    ble_remote_set_tick_ms(302);
+    ble_remote_on_rx(idle_packet, sizeof(idle_packet));
+    Expect(vx == 11.0f && vyaw == 0.0f, "a turn timeout with no plan zeros yaw and leaves vx");
+    ble_remote_set_tick_ms(0);
 
     if (failures != 0) {
         std::cout << failures << " failed\n";

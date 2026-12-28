@@ -872,14 +872,8 @@ const char* rig_tool_dog_move(int dog_vx, int dog_vyaw, int time_ms, int64_t now
     if (motor_speed != nullptr) {
         *motor_speed = 0;
     }
-    DogMoveSample sample = DogMoveCommand(now_ms, static_cast<float>(static_cast<int>(2.2 * dog_vx)),
-                                          static_cast<float>(static_cast<int>(-2.8 * dog_vyaw)), time_ms);
-    if (vx != nullptr) {
-        *vx = sample.vx;
-    }
-    if (vyaw != nullptr) {
-        *vyaw = sample.vyaw;
-    }
+    DogMoveCommand(now_ms, static_cast<float>(static_cast<int>(2.2 * dog_vx)),
+                   static_cast<float>(static_cast<int>(-2.8 * dog_vyaw)), time_ms, vx, vyaw);
     return nullptr;
 }
 

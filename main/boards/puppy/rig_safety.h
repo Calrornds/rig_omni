@@ -39,6 +39,5 @@ void RigSafetyNoteCommand(double vx, double vyaw);
 RigCommandSpeed RigSafetyLastCommand();
 int RigSafetyMoveLimitMs();
 void RigSafetyCommandMove(int64_t now_ms, float vx, float vyaw, float* out_vx, float* out_vyaw);
-bool RigSafetyPollStop(int64_t now_ms, float* vx, float* vyaw);
 RigBootClick RigSafetyBootClick(bool script_running);
 RigStopTimes RigSafetyEmergencyStop(const RigStopOps* ops);

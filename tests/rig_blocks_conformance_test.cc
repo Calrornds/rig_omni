@@ -5,6 +5,9 @@
 #include "rig_py.h"
 #include "rig_repl.h"
 
+float vx = 0;
+float vyaw = 0;
+
 #include <cstdint>
 #include <cstdio>
 #include <fstream>

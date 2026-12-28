@@ -433,7 +433,7 @@ private:
                     vx = x;
                     vyaw = y;
                 };
-                ops.cancel_move = [](void*) { DogMoveCancel(); };
+                ops.cancel_move = [](void*) { DogMoveCancel(&vx, &vyaw); };
                 ops.clear_state = [](void*) { Clear_State(2); };
                 ops.laser_off = [](void*) { LaserSafeForceOff(); };
                 ops.user = nullptr;
@@ -766,7 +766,7 @@ private:
                 if (blocked != nullptr) {
                     throw std::runtime_error(blocked);
                 }
-                DogMoveCancel();
+                DogMoveCancel(&vx, &vyaw);
                 Clear_State(2);
                 vTaskDelay(pdMS_TO_TICKS(1000));
                 return true;
@@ -1176,10 +1176,7 @@ public:
         xTaskCreatePinnedToCore([](void* arg) {
             (void)arg;
             while (true) {
-                DogMoveSample sample = DogMoveTick(esp_timer_get_time() / 1000);
-                if (sample.write_stop) {
-                    DogMoveWriteStopIfCurrent(sample.epoch, &vx, &vyaw);
-                }
+                DogMoveTick(esp_timer_get_time() / 1000, &vx, &vyaw);
                 robot_control();
                 vTaskDelay(pdMS_TO_TICKS(ROBOT_TASK_INTERVAL_MS));
             }
@@ -1380,9 +1377,7 @@ public:
     }
 
     void CancelMove() override {
-        DogMoveCancel();
-        vx = 0;
-        vyaw = 0;
+        DogMoveCancel(&vx, &vyaw);
     }
 
     void Settle() override {
@@ -1400,10 +1395,8 @@ public:
     void Relax() override { EnableAllMotor(0); }
 
     void Reset() override {
-        DogMoveCancel();
+        DogMoveCancel(&vx, &vyaw);
         Clear_State(2);
-        vx = 0;
-        vyaw = 0;
     }
 
     void StartAction(int id) override {

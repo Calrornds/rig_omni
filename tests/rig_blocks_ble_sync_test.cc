@@ -1,6 +1,9 @@
 #include "rig_blocks_link.h"
 #include "rig_repl.h"
 
+float vx = 0;
+float vyaw = 0;
+
 #include <atomic>
 #include <cstdint>
 #include <fstream>

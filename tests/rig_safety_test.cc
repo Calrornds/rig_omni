@@ -174,12 +174,7 @@ void Delay(int64_t ms, void*) {
         flag_during = RigPyInterrupted();
     }
     clock_ms += ms;
-    float x = vx;
-    float y = vyaw;
-    if (RigSafetyPollStop(clock_ms, &x, &y)) {
-        vx = x;
-        vyaw = y;
-    }
+    DogMoveTick(clock_ms, &vx, &vyaw);
     samples.push_back(Sample{clock_ms, vx, vyaw});
 }
 
