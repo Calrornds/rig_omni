@@ -369,7 +369,7 @@ void Application::HandleNetworkConnectedEvent() {
 
 void Application::HandleNetworkDisconnectedEvent() {
     network_up_ = false;
-    if (TouchWhileOpeningIdle(opening_idle_session_.load()) == ChannelTouch::kLeave) {
+    if (IdleOpenHoldsChannel(opening_idle_session_.load())) {
         auto display = Board::GetInstance().GetDisplay();
         display->UpdateStatusBar(true);
         return;
@@ -606,7 +606,7 @@ void Application::InitializeProtocol() {
     });
 
     protocol_->OnNetworkError([this](const std::string& message) {
-        if (opening_idle_session_.load()) {
+        if (IdleOpenHoldsChannel(opening_idle_session_.load())) {
             ESP_LOGW(TAG, "Idle session open failed: %s", message.c_str());
             return;
         }
@@ -825,7 +825,7 @@ void Application::HandleToggleChatEvent() {
         return;
     }
 
-    if (TouchWhileOpeningIdle(opening_idle_session_.load()) == ChannelTouch::kLeave) {
+    if (IdleOpenHoldsChannel(opening_idle_session_.load())) {
         return;
     }
 
@@ -848,7 +848,7 @@ void Application::HandleToggleChatEvent() {
 }
 
 void Application::ContinueOpenAudioChannel(ListeningMode mode) {
-    if (TouchWhileOpeningIdle(opening_idle_session_.load()) == ChannelTouch::kLeave) {
+    if (IdleOpenHoldsChannel(opening_idle_session_.load())) {
         if (GetDeviceState() == kDeviceStateConnecting) {
             SetDeviceState(kDeviceStateIdle);
         }
@@ -883,7 +883,7 @@ void Application::HandleStartListeningEvent() {
         return;
     }
 
-    if (TouchWhileOpeningIdle(opening_idle_session_.load()) == ChannelTouch::kLeave) {
+    if (IdleOpenHoldsChannel(opening_idle_session_.load())) {
         return;
     }
     
@@ -919,7 +919,7 @@ void Application::HandleWakeWordDetectedEvent() {
     if (!protocol_) {
         return;
     }
-    if (TouchWhileOpeningIdle(opening_idle_session_.load()) == ChannelTouch::kLeave) {
+    if (IdleOpenHoldsChannel(opening_idle_session_.load())) {
         return;
     }
 
@@ -966,7 +966,7 @@ void Application::HandleWakeWordDetectedEvent() {
 
 void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
     auto state = GetDeviceState();
-    if (TouchWhileOpeningIdle(opening_idle_session_.load()) == ChannelTouch::kLeave) {
+    if (IdleOpenHoldsChannel(opening_idle_session_.load())) {
         if (state == kDeviceStateConnecting) {
             SetDeviceState(kDeviceStateIdle);
         }
@@ -1131,7 +1131,7 @@ ListeningMode Application::GetDefaultListeningMode() const {
 
 void Application::Reboot() {
     ESP_LOGI(TAG, "Rebooting...");
-    if (TouchWhileOpeningIdle(opening_idle_session_.load()) == ChannelTouch::kProceed) {
+    if (!IdleOpenHoldsChannel(opening_idle_session_.load())) {
         if (protocol_ && protocol_->IsAudioChannelOpened()) {
             protocol_->CloseAudioChannel();
         }
@@ -1150,7 +1150,7 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
     std::string upgrade_url = url;
     std::string version_info = version.empty() ? "(Manual upgrade)" : version;
 
-    if (TouchWhileOpeningIdle(opening_idle_session_.load()) == ChannelTouch::kProceed &&
+    if (!IdleOpenHoldsChannel(opening_idle_session_.load()) &&
         protocol_ && protocol_->IsAudioChannelOpened()) {
         ESP_LOGI(TAG, "Closing audio channel before firmware upgrade");
         protocol_->CloseAudioChannel();
@@ -1196,7 +1196,7 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
 }
 
 void Application::WakeWordInvoke(const std::string& wake_word) {
-    if (TouchWhileOpeningIdle(opening_idle_session_.load()) == ChannelTouch::kLeave) {
+    if (IdleOpenHoldsChannel(opening_idle_session_.load())) {
         return;
     }
     if (!protocol_) {
@@ -1232,7 +1232,7 @@ void Application::WakeWordInvoke(const std::string& wake_word) {
 }
 
 bool Application::CanEnterSleepMode() {
-    if (TouchWhileOpeningIdle(opening_idle_session_.load()) == ChannelTouch::kLeave) {
+    if (IdleOpenHoldsChannel(opening_idle_session_.load())) {
         return false;
     }
     if (GetDeviceState() != kDeviceStateIdle) {
@@ -1288,7 +1288,7 @@ void Application::SetAecMode(AecMode mode) {
         }
 
         // If the AEC mode is changed, close the audio channel
-        if (TouchWhileOpeningIdle(opening_idle_session_.load()) == ChannelTouch::kProceed &&
+        if (!IdleOpenHoldsChannel(opening_idle_session_.load()) &&
             protocol_ && protocol_->IsAudioChannelOpened()) {
             protocol_->CloseAudioChannel();
         }
@@ -1301,7 +1301,7 @@ void Application::PlaySound(const std::string_view& sound) {
 
 void Application::ResetProtocol() {
     Schedule([this]() {
-        if (TouchWhileOpeningIdle(opening_idle_session_.load()) == ChannelTouch::kLeave) {
+        if (IdleOpenHoldsChannel(opening_idle_session_.load())) {
             return;
         }
         // Close audio channel if opened
@@ -1314,7 +1314,7 @@ void Application::ResetProtocol() {
 }
 
 void Application::ResetProtocolSync() {
-    if (TouchWhileOpeningIdle(opening_idle_session_.load()) == ChannelTouch::kLeave) {
+    if (IdleOpenHoldsChannel(opening_idle_session_.load())) {
         return;
     }
     // Synchronous version, execute directly in current thread
@@ -1374,17 +1374,11 @@ void Application::MaintainIdleSession() {
 #if CONFIG_BOARD_TYPE_PUPPY
     IdleOpenInput open_input;
     open_input.enabled = idle_websocket_ && protocol_ && network_up_;
-    open_input.open_in_flight = idle_open_task_ != nullptr || opening_idle_session_.load();
+    open_input.open_in_flight = idle_open_task_ != nullptr || IdleOpenHoldsChannel(opening_idle_session_.load());
     open_input.state = GetDeviceState();
     open_input.session_was_open = session_was_open_;
     open_input.retry_wait = session_retry_wait_;
-    open_input.channel_open = false;
-    if (open_input.enabled && !open_input.open_in_flight && protocol_ &&
-        (open_input.state == kDeviceStateIdle || open_input.state == kDeviceStateListening ||
-         open_input.state == kDeviceStateSpeaking)) {
-        open_input.channel_open = protocol_->IsAudioChannelOpened();
-    }
-    switch (PlanIdleOpen(open_input)) {
+    switch (PlanIdleOpen(open_input, [this]() { return protocol_->IsAudioChannelOpened(); })) {
     case IdleOpenPlace::kSkip:
     case IdleOpenPlace::kOnMainLoop:
         return;
@@ -1490,7 +1484,7 @@ void Application::ApplyBridgeControl(BridgeControl control) {
 }
 
 void Application::HandleAudioChannelClosed() {
-    if (opening_idle_session_.load()) {
+    if (IdleOpenHoldsChannel(opening_idle_session_.load())) {
         return;
     }
     if (protocol_ && protocol_->IsAudioChannelOpened()) {
