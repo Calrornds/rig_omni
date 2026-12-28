@@ -68,13 +68,7 @@ int RigSafetyMoveLimitMs() {
 }
 
 void RigSafetyCommandMove(int64_t now_ms, float vx, float vyaw, float* out_vx, float* out_vyaw) {
-    DogMoveSample sample = DogMoveCommand(now_ms, vx, vyaw, kRigScriptMoveLimitMs);
-    if (out_vx != nullptr) {
-        *out_vx = sample.vx;
-    }
-    if (out_vyaw != nullptr) {
-        *out_vyaw = sample.vyaw;
-    }
+    DogMoveCommand(now_ms, vx, vyaw, kRigScriptMoveLimitMs, out_vx, out_vyaw);
 }
 
 RigBootClick RigSafetyBootClick(bool script_running) {

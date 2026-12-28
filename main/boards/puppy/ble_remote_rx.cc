@@ -17,6 +17,7 @@ static const char* TAG = "BleRemote";
 static uint32_t ble_rx_tick_ms = 0;
 #define xTaskGetTickCount() (ble_rx_tick_ms)
 #define portTICK_PERIOD_MS 1
+void ble_remote_set_tick_ms(uint32_t ms) { ble_rx_tick_ms = ms; }
 #endif
 
 extern float vx;
@@ -191,8 +192,7 @@ extern "C" void ble_remote_on_rx(const uint8_t* data, size_t len) {
     static uint32_t vyaw_last_ms = 0;
     uint32_t now_ms = static_cast<uint32_t>(xTaskGetTickCount() * portTICK_PERIOD_MS);
     if (addr != 0x32 && vyaw_last_ms != 0 && (now_ms - vyaw_last_ms) > 300) {
-        DogMoveYield(&vx, &vyaw, false, true);
-        vyaw = 0.0f;
+        DogMoveYield(&vx, &vyaw, false, 0.0f, true, 0.0f);
         vyaw_last_ms = 0;
     }
     if (addr == 0x32) {
@@ -202,8 +202,7 @@ extern "C" void ble_remote_on_rx(const uint8_t* data, size_t len) {
     switch (addr) {
         case 0x30: {
             int v = from_order_range(value, -100, 100);
-            DogMoveYield(&vx, &vyaw, true, false);
-            vx = static_cast<float>(v * 2.2);
+            DogMoveYield(&vx, &vyaw, true, static_cast<float>(v * 2.2), false, 0.0f);
             control_mode = 0;
             motor_speed = 0;
             WriteActionId(0);
@@ -212,8 +211,7 @@ extern "C" void ble_remote_on_rx(const uint8_t* data, size_t len) {
         }
         case 0x32: {
             int w = from_order_range(value, -100, 100);
-            DogMoveYield(&vx, &vyaw, false, true);
-            vyaw = static_cast<float>(w * 2.8);
+            DogMoveYield(&vx, &vyaw, false, 0.0f, true, static_cast<float>(w * 2.8));
             control_mode = 0;
             motor_speed = 0;
             WriteActionId(0);
@@ -231,9 +229,7 @@ extern "C" void ble_remote_on_rx(const uint8_t* data, size_t len) {
                 static const uint8_t action_map[] = {0, kSwing, kBouncing, kNaughty, kRolling, kShaking, kSwimming};
                 uint8_t mapped_action = (act < sizeof(action_map)) ? action_map[act] : act;
                 WriteActionId(mapped_action);
-                DogMoveCancel();
-                vx = 0.0f;
-                vyaw = 0.0f;
+                DogMoveCancel(&vx, &vyaw);
                 control_mode = 0;
             }
             break;

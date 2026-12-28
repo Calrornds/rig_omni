@@ -112,9 +112,7 @@ void set_motor_angle(float angle1, float angle2, float angle3, float angle4, flo
 }
 
 void normal_state(){   
-    DogMoveCancel();
-    vx = 0.0;
-    vyaw = 0.0;
+    DogMoveCancel(&vx, &vyaw);
     control_mode = 0;
     set_motor_pos(-600, 600, -600, 600, 0);
     motor_speed = 1000;

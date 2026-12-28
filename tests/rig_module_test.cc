@@ -4,12 +4,14 @@
 #include "rig_module.h"
 #include "rig_py.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 float vx = 0;
@@ -27,6 +29,7 @@ void Clear_State(uint8_t mode) {
 void set_action_loop_flag(uint8_t) {}
 
 extern "C" void ble_remote_send(const uint8_t*, size_t) {}
+void ble_remote_set_tick_ms(uint32_t ms);
 
 namespace {
 
@@ -463,17 +466,10 @@ int main() {
         out[7] = 0x00;
         out[8] = 0xAA;
     };
-    auto ApplyStop = [](int64_t now_ms) {
-        DogMoveSample sample = DogMoveTick(now_ms);
-        if (sample.write_stop) {
-            DogMoveWriteStopIfCurrent(sample.epoch, &vx, &vyaw);
-        }
-    };
+    auto ApplyStop = [](int64_t now_ms) { DogMoveTick(now_ms, &vx, &vyaw); };
     auto ArmTimed = []() {
         DogMoveCancel();
-        DogMoveSample started = DogMoveCommand(0, 22.0f, -28.0f, 300);
-        vx = started.vx;
-        vyaw = started.vyaw;
+        DogMoveCommand(0, 22.0f, -28.0f, 300, &vx, &vyaw);
     };
 
     uint8_t vx_packet[9];
@@ -513,6 +509,80 @@ int main() {
     ArmTimed();
     ApplyStop(300);
     Expect(vx == 0.0f && vyaw == 0.0f, "DogMove deadline still stops when the remote did not write");
+
+    ArmTimed();
+    DogMoveSample expired = DogMoveTick(300);
+    ble_remote_on_rx(vx_packet, sizeof(vx_packet));
+    if (expired.write_stop) {
+        DogMoveWriteStopIfCurrent(expired.epoch, &vx, &vyaw);
+    }
+    Expect(vx == static_cast<float>(100 * 2.2), "remote vx after tick keeps the new vx");
+    Expect(vyaw == 0.0f, "remote vx after tick zeros the plan yaw");
+
+    ArmTimed();
+    expired = DogMoveTick(300);
+    ble_remote_on_rx(yaw_packet, sizeof(yaw_packet));
+    if (expired.write_stop) {
+        DogMoveWriteStopIfCurrent(expired.epoch, &vx, &vyaw);
+    }
+    Expect(vyaw == static_cast<float>(100 * 2.8), "remote vyaw after tick keeps the new yaw");
+    Expect(vx == 0.0f, "remote vyaw after tick zeros the plan vx");
+
+    bool gap_ok = true;
+    for (int i = 0; i < 8000; ++i) {
+        DogMoveCancel();
+        vx = 0.0f;
+        vyaw = 0.0f;
+        std::atomic<int> ready{0};
+        std::thread mover([&]() {
+            ready.fetch_add(1);
+            while (ready.load() < 2) {
+            }
+            int mode = 0;
+            uint16_t speed = 0;
+            rig_tool_dog_move(10, 10, 300, 0, &vx, &vyaw, &mode, &speed);
+        });
+        std::thread stopper([&]() {
+            ready.fetch_add(1);
+            while (ready.load() < 2) {
+            }
+            ble_remote_on_rx(action_packet, sizeof(action_packet));
+        });
+        mover.join();
+        stopper.join();
+        DogMoveSample live = DogMoveTick(0);
+        bool published = vx != 0.0f || vyaw != 0.0f;
+        bool plan_holds = live.vx == vx && live.vyaw == vyaw && (live.vx != 0.0f || live.vyaw != 0.0f);
+        if (published && !plan_holds) {
+            gap_ok = false;
+            break;
+        }
+        if (!published && (live.vx != 0.0f || live.vyaw != 0.0f)) {
+            gap_ok = false;
+            break;
+        }
+    }
+    Expect(gap_ok, "a remote stop during dog move never leaves speed without a plan");
+
+    uint8_t idle_packet[9];
+    RemotePacket(0x35, 0x00, idle_packet);
+    ble_remote_set_tick_ms(1);
+    ble_remote_on_rx(yaw_packet, sizeof(yaw_packet));
+    ArmTimed();
+    ble_remote_set_tick_ms(302);
+    ble_remote_on_rx(idle_packet, sizeof(idle_packet));
+    Expect(vx == 0.0f && vyaw == 0.0f, "a non-movement packet after the turn timeout stops both axes of a live plan");
+
+    DogMoveCancel();
+    vx = 11.0f;
+    vyaw = 0.0f;
+    ble_remote_set_tick_ms(1);
+    ble_remote_on_rx(yaw_packet, sizeof(yaw_packet));
+    vx = 11.0f;
+    ble_remote_set_tick_ms(302);
+    ble_remote_on_rx(idle_packet, sizeof(idle_packet));
+    Expect(vx == 11.0f && vyaw == 0.0f, "a turn timeout with no plan zeros yaw and leaves vx");
+    ble_remote_set_tick_ms(0);
 
     if (failures != 0) {
         std::cout << failures << " failed\n";
