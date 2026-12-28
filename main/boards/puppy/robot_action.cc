@@ -1,4 +1,5 @@
 #include "robot_action.h"
+#include "dog_move.h"
 #include "math.h"
 #include "esp_log.h"
 
@@ -111,6 +112,7 @@ void set_motor_angle(float angle1, float angle2, float angle3, float angle4, flo
 }
 
 void normal_state(){   
+    DogMoveCancel();
     vx = 0.0;
     vyaw = 0.0;
     control_mode = 0;

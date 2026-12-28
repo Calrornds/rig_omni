@@ -1,4 +1,5 @@
 #include "robot.h"
+#include "dog_move.h"
 #include "lulu_ble.h"
 #include "imu.h"
 #include <math.h>
@@ -442,12 +443,14 @@ void lulu_ble_on_rx_bytes(const uint8_t* data, size_t len) {
     switch (addr) {
     case 0x30: { // speedVx: 前后速度
         int v = from_order_range(value, -100, 100);
+        DogMoveYield(&vx, &vyaw, true, false);
         vx = (float)v;
         control_mode = 0; // 使用步态控制
         break;
     }
     case 0x32: { // speedVyaw: 原地转向速度
         int w = from_order_range(value, -100, 100);
+        DogMoveYield(&vx, &vyaw, false, true);
         vyaw = (float)w;
         control_mode = 0;
         break;
@@ -463,6 +466,7 @@ void lulu_ble_on_rx_bytes(const uint8_t* data, size_t len) {
         } else {
             StoreActionId(act);
             // 停止行走速度，让动作更清晰
+            DogMoveCancel();
             vx = 0.0f;
             vyaw = 0.0f;
             control_mode = 0;

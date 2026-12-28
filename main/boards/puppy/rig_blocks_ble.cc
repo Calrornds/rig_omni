@@ -5,6 +5,7 @@
 #include "rig_blocks_ble.h"
 
 #include "ble_remote_idle.h"
+#include "dog_move.h"
 #include "rig_blocks_link.h"
 #include "rig_repl.h"
 #include "robot.h"
@@ -63,6 +64,7 @@ static void rig_blocks_apply() {
             Clear_State(2);
             break;
         case kRigEffectForward:
+            DogMoveCancel();
             vx = motion.vx;
             vyaw = motion.vyaw;
             control_mode = motion.control_mode;
@@ -71,6 +73,7 @@ static void rig_blocks_apply() {
             break;
         case kRigEffectStop:
         case kRigEffectHalt:
+            DogMoveCancel();
             vx = 0.0f;
             vyaw = 0.0f;
             control_mode = 0;
@@ -78,6 +81,7 @@ static void rig_blocks_apply() {
             StoreActionId(0);
             break;
         case kRigEffectWave:
+            DogMoveCancel();
             vx = 0.0f;
             vyaw = 0.0f;
             control_mode = 0;

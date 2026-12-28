@@ -12,6 +12,7 @@ struct DogMoveSample {
 
 DogMoveSample DogMoveCommand(int64_t now_ms, float vx, float vyaw, int time_ms);
 void DogMoveCancel();
+void DogMoveYield(float* vx, float* vyaw, bool keep_vx, bool keep_vyaw);
 DogMoveSample DogMoveTick(int64_t now_ms);
 bool DogMoveWriteStopIfCurrent(uint32_t epoch, float* vx, float* vyaw);
 

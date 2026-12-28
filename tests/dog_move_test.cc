@@ -1,6 +1,9 @@
 #include "dog_move.h"
 
+#include <fstream>
 #include <iostream>
+#include <iterator>
+#include <string>
 
 namespace {
 
@@ -49,6 +52,151 @@ void TestZeroSpeedStopsNow() {
     DogMoveCommand(20, 0.0f, 0.0f, 4000);
     Expect(Stopped(DogMoveTick(20), false), "0/0 with a nonzero time stops immediately");
     Expect(Stopped(DogMoveTick(4020), false), "the stop time does not fire later");
+}
+
+std::string ReadRepoFile(const char* path) {
+    std::ifstream in(path);
+    if (!in) {
+        return {};
+    }
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+std::string SliceBetween(const std::string& text, const char* begin, const char* end) {
+    const auto start = text.find(begin);
+    if (start == std::string::npos) {
+        return {};
+    }
+    if (end == nullptr || end[0] == '\0') {
+        return text.substr(start);
+    }
+    const auto stop = text.find(end, start + 1);
+    if (stop == std::string::npos) {
+        return text.substr(start);
+    }
+    return text.substr(start, stop - start);
+}
+
+bool CancelsBefore(const std::string& text, const char* write) {
+    const auto at = text.find(write);
+    if (at == std::string::npos) {
+        return false;
+    }
+    const std::string before = text.substr(0, at);
+    return before.find("DogMoveCancel(") != std::string::npos ||
+           before.find("DogMoveYield(") != std::string::npos;
+}
+
+void ApplyTick(int64_t now_ms, float* published_vx, float* published_vyaw) {
+    DogMoveSample sample = DogMoveTick(now_ms);
+    if (sample.write_stop) {
+        DogMoveWriteStopIfCurrent(sample.epoch, published_vx, published_vyaw);
+    }
+}
+
+void TestWriterKeepsSpeedAfterDeadline() {
+    float published_vx = 0.0f;
+    float published_vyaw = 0.0f;
+    DogMoveCancel();
+    DogMoveSample started = DogMoveCommand(0, 22.0f, -28.0f, 300);
+    published_vx = started.vx;
+    published_vyaw = started.vyaw;
+    DogMoveCancel();
+    published_vx = 50.0f;
+    published_vyaw = 12.0f;
+    ApplyTick(300, &published_vx, &published_vyaw);
+    Expect(published_vx == 50.0f && published_vyaw == 12.0f,
+           "a writer that cancelled keeps its speed after the old deadline");
+    ApplyTick(500, &published_vx, &published_vyaw);
+    Expect(published_vx == 50.0f && published_vyaw == 12.0f,
+           "a later tick still leaves the writer speed");
+}
+
+void TestDeadlineStillStopsWhenNobodyWrote() {
+    float published_vx = 0.0f;
+    float published_vyaw = 0.0f;
+    DogMoveCancel();
+    DogMoveSample started = DogMoveCommand(0, 22.0f, -28.0f, 300);
+    published_vx = started.vx;
+    published_vyaw = started.vyaw;
+    ApplyTick(299, &published_vx, &published_vyaw);
+    Expect(published_vx == 22.0f && published_vyaw == -28.0f, "deadline stop waits until 300");
+    ApplyTick(300, &published_vx, &published_vyaw);
+    Expect(published_vx == 0.0f && published_vyaw == 0.0f, "deadline still stops when nobody wrote");
+}
+
+void TestWriterSourcesCancelBeforeWrite() {
+    const std::string remote = ReadRepoFile("main/boards/puppy/ble_remote_rx.cc");
+    const std::string blocks = ReadRepoFile("main/boards/puppy/rig_blocks_ble.cc");
+    const std::string robot = ReadRepoFile("main/boards/puppy/robot.cc");
+    const std::string action = ReadRepoFile("main/boards/puppy/robot_action.cc");
+    const std::string safety = ReadRepoFile("main/boards/puppy/rig_safety.cc");
+    const std::string safety_h = ReadRepoFile("main/boards/puppy/rig_safety.h");
+    const std::string safety_test = ReadRepoFile("tests/rig_safety_test.cc");
+    const std::string module = ReadRepoFile("main/boards/puppy/rig_module.cc");
+    const std::string gamepad = ReadRepoFile("main/boards/puppy/ble_gamepad.cc");
+    const std::string board = ReadRepoFile("main/boards/puppy/puppy_board.cc");
+    Expect(!remote.empty() && !blocks.empty() && !robot.empty() && !action.empty() && !safety.empty() &&
+               !safety_h.empty() && !safety_test.empty() && !module.empty() && !gamepad.empty() &&
+               !board.empty(),
+           "move writer sources are readable");
+
+    const std::string remote_rx = SliceBetween(remote, "void ble_remote_on_rx(", "");
+    Expect(CancelsBefore(remote_rx, "vyaw = 0.0f;"), "remote yaw timeout cancels before writing vyaw");
+    Expect(CancelsBefore(SliceBetween(remote_rx, "case 0x30:", "case 0x32:"), "vx ="),
+           "remote vx write cancels first");
+    Expect(CancelsBefore(SliceBetween(remote_rx, "case 0x32:", "case 0x35:"), "vyaw ="),
+           "remote vyaw write cancels first");
+    Expect(CancelsBefore(SliceBetween(remote_rx, "case 0x3E:", "case 0x03:"), "vx = 0.0f;"),
+           "remote action stop cancels first");
+
+    const std::string apply = SliceBetween(blocks, "static void rig_blocks_apply()", "static int rig_blocks_notify");
+    Expect(CancelsBefore(SliceBetween(apply, "case kRigEffectForward:", "case kRigEffectStop:"), "vx = motion.vx;"),
+           "Rig Blocks forward cancels first");
+    Expect(CancelsBefore(SliceBetween(apply, "case kRigEffectStop:", "case kRigEffectWave:"), "vx = 0.0f;"),
+           "Rig Blocks stop cancels first");
+    Expect(CancelsBefore(SliceBetween(apply, "case kRigEffectWave:", "default:"), "vx = 0.0f;"),
+           "Rig Blocks wave cancels first");
+
+    const std::string manufacturer = SliceBetween(robot, "void lulu_ble_on_rx_bytes(", "");
+    Expect(CancelsBefore(SliceBetween(manufacturer, "case 0x30:", "case 0x32:"), "vx ="),
+           "manufacturer vx write cancels first");
+    Expect(CancelsBefore(SliceBetween(manufacturer, "case 0x32:", "case 0x3E:"), "vyaw ="),
+           "manufacturer vyaw write cancels first");
+    Expect(CancelsBefore(SliceBetween(manufacturer, "case 0x3E:", "default:"), "vx = 0.0f;"),
+           "manufacturer action stop cancels first");
+
+    Expect(CancelsBefore(SliceBetween(action, "void normal_state()", "void Updated_Counter()"), "vx = 0.0;"),
+           "normal_state cancels before writing speed");
+
+    const std::string dog_tool =
+        SliceBetween(module, "const char* rig_tool_dog_move(", "const char* rig_tool_action(");
+    Expect(dog_tool.find("DogMoveCommand(") != std::string::npos, "dog move tool still arms DogMove");
+    Expect(dog_tool.find("DogMoveCancel(") == std::string::npos &&
+               dog_tool.find("DogMoveYield(") == std::string::npos,
+           "dog move tool applies DogMove sample without cancelling it");
+
+    const std::string command_move =
+        SliceBetween(safety, "void RigSafetyCommandMove(", "RigBootClick RigSafetyBootClick(");
+    Expect(command_move.find("DogMoveCommand(") != std::string::npos, "script move still arms DogMove");
+    Expect(command_move.find("DogMoveCancel(") == std::string::npos &&
+               command_move.find("DogMoveYield(") == std::string::npos,
+           "script move applies DogMove sample without cancelling it");
+
+    Expect(safety.find("RigSafetyPollStop") == std::string::npos, "RigSafetyPollStop is gone from rig_safety.cc");
+    Expect(safety_h.find("RigSafetyPollStop") == std::string::npos, "RigSafetyPollStop is gone from rig_safety.h");
+    Expect(safety_test.find("RigSafetyPollStop") == std::string::npos,
+           "safety test no longer calls RigSafetyPollStop");
+    Expect(safety_test.find("DogMoveTick(") != std::string::npos, "safety test ticks DogMove like firmware");
+    Expect(safety_test.find("DogMoveWriteStopIfCurrent(") != std::string::npos,
+           "safety test writes the stop like firmware");
+
+    Expect(gamepad.find("DogMoveCancel(") != std::string::npos, "gamepad still cancels before writing");
+    const std::string boot = SliceBetween(board, "ops.set_velocity", "RigSafetyEmergencyStop");
+    Expect(boot.find("DogMoveCancel(") != std::string::npos, "boot emergency stop still cancels the plan");
+    Expect(board.find("DogMoveTick(") != std::string::npos, "firmware still stops with DogMoveTick");
+    Expect(board.find("DogMoveWriteStopIfCurrent(") != std::string::npos,
+           "firmware still writes the stop with DogMoveWriteStopIfCurrent");
 }
 
 void TestReplaceCancelsPreviousDeadline() {
@@ -100,6 +248,9 @@ int main() {
     TestZeroTimeHolds();
     TestZeroSpeedStopsNow();
     TestReplaceCancelsPreviousDeadline();
+    TestWriterKeepsSpeedAfterDeadline();
+    TestDeadlineStillStopsWhenNobodyWrote();
+    TestWriterSourcesCancelBeforeWrite();
 
     if (failures != 0) {
         std::cout << failures << " failed\n";

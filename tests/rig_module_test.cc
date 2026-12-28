@@ -1,4 +1,5 @@
 #include "ble_remote_control.h"
+#include "dog_move.h"
 #include "rig_host.h"
 #include "rig_module.h"
 #include "rig_py.h"
@@ -449,6 +450,69 @@ int main() {
     vx = 0;
     ble_remote_on_rx(packet, sizeof(packet));
     Expect(vx != 0, "remote moves when idle");
+
+    auto RemotePacket = [](uint8_t addr, uint8_t value, uint8_t out[9]) {
+        out[0] = 0x55;
+        out[1] = 0x00;
+        out[2] = 0x09;
+        out[3] = 0x01;
+        out[4] = addr;
+        out[5] = value;
+        uint32_t sum = 0x09 + 0x01 + addr + value;
+        out[6] = static_cast<uint8_t>(0xFF - (sum & 0xFF));
+        out[7] = 0x00;
+        out[8] = 0xAA;
+    };
+    auto ApplyStop = [](int64_t now_ms) {
+        DogMoveSample sample = DogMoveTick(now_ms);
+        if (sample.write_stop) {
+            DogMoveWriteStopIfCurrent(sample.epoch, &vx, &vyaw);
+        }
+    };
+    auto ArmTimed = []() {
+        DogMoveCancel();
+        DogMoveSample started = DogMoveCommand(0, 22.0f, -28.0f, 300);
+        vx = started.vx;
+        vyaw = started.vyaw;
+    };
+
+    uint8_t vx_packet[9];
+    uint8_t yaw_packet[9];
+    uint8_t action_packet[9];
+    RemotePacket(0x30, 0xFF, vx_packet);
+    RemotePacket(0x32, 0xFF, yaw_packet);
+    RemotePacket(0x3E, 0x01, action_packet);
+
+    DogMoveCancel();
+    vx = 0;
+    vyaw = 40;
+    ble_remote_on_rx(vx_packet, sizeof(vx_packet));
+    Expect(vx == static_cast<float>(100 * 2.2) && vyaw == 40, "remote vx keeps vyaw when no plan is active");
+    vx = 11;
+    vyaw = 0;
+    ble_remote_on_rx(yaw_packet, sizeof(yaw_packet));
+    Expect(vx == 11 && vyaw == static_cast<float>(100 * 2.8), "remote vyaw keeps vx when no plan is active");
+
+    ArmTimed();
+    ble_remote_on_rx(vx_packet, sizeof(vx_packet));
+    ApplyStop(300);
+    Expect(vx == static_cast<float>(100 * 2.2), "remote vx survives the old DogMove deadline");
+    Expect(vyaw == 0.0f, "remote vx does not leave the cancelled plan yaw running");
+
+    ArmTimed();
+    ble_remote_on_rx(yaw_packet, sizeof(yaw_packet));
+    ApplyStop(300);
+    Expect(vyaw == static_cast<float>(100 * 2.8), "remote vyaw survives the old DogMove deadline");
+    Expect(vx == 0.0f, "remote vyaw does not leave the cancelled plan vx running");
+
+    ArmTimed();
+    ble_remote_on_rx(action_packet, sizeof(action_packet));
+    ApplyStop(300);
+    Expect(vx == 0.0f && vyaw == 0.0f, "remote action stop stays stopped after the old deadline");
+
+    ArmTimed();
+    ApplyStop(300);
+    Expect(vx == 0.0f && vyaw == 0.0f, "DogMove deadline still stops when the remote did not write");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";

@@ -66,6 +66,25 @@ void DogMoveCancel() {
     plan.timed = false;
 }
 
+void DogMoveYield(float* vx, float* vyaw, bool keep_vx, bool keep_vyaw) {
+    Gate lock;
+    const bool timed = plan.timed;
+    plan.epoch += 1;
+    plan.vx = 0.0f;
+    plan.vyaw = 0.0f;
+    plan.expire_at = 0;
+    plan.timed = false;
+    if (!timed) {
+        return;
+    }
+    if (!keep_vx && vx != nullptr) {
+        *vx = 0.0f;
+    }
+    if (!keep_vyaw && vyaw != nullptr) {
+        *vyaw = 0.0f;
+    }
+}
+
 DogMoveSample DogMoveTick(int64_t now_ms) {
     Gate lock;
     if (plan.timed && now_ms >= plan.expire_at) {

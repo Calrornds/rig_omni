@@ -77,14 +77,6 @@ void RigSafetyCommandMove(int64_t now_ms, float vx, float vyaw, float* out_vx, f
     }
 }
 
-bool RigSafetyPollStop(int64_t now_ms, float* vx, float* vyaw) {
-    DogMoveSample sample = DogMoveTick(now_ms);
-    if (!sample.write_stop || vx == nullptr || vyaw == nullptr) {
-        return false;
-    }
-    return DogMoveWriteStopIfCurrent(sample.epoch, vx, vyaw);
-}
-
 RigBootClick RigSafetyBootClick(bool script_running) {
     if (script_running) {
         return RigBootClick::EmergencyStop;
