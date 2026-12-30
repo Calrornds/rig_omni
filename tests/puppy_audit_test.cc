@@ -212,6 +212,18 @@ int main() {
            "a stale flash copy is rewritten from NVS");
     Expect(robot.find("ZeroPosBlockValid") != std::string::npos,
            "saving calibration validates the 200 to 2800 range");
+    Expect(robot.find("ShowNotification(\"Calibration rejected\")") != std::string::npos,
+           "an out-of-range calibration shows a notice");
+    Expect(robot.find("DropStaleZeroPosNvs") != std::string::npos,
+           "a failed NVS save drops the old calibration");
+    Expect(puppy_board.find("ClearSuppressedBootClickOnPress") != std::string::npos,
+           "a BOOT press outside calibration clears a leftover suppress");
+    Expect(puppy_board.find("RememberDisplayEmotion") != std::string::npos,
+           "a script face is remembered for canvas close");
+    Expect(application.find("OtaUpgradeMayStart") != std::string::npos,
+           "a silent OTA retry asks whether an update may start");
+    Expect(application.find("OtaObjectMayRelease") != std::string::npos,
+           "ota_ is released only after activation and the silent retry");
     Expect(application.find("ota_defer_allowed_") == std::string::npos,
            "OTA deferral is not limited to the first failure");
     Expect(application.find("StartSilentOtaRetry") != std::string::npos,

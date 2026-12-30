@@ -368,6 +368,7 @@ private:
 
         // 记录按键按下时间，并启动定时器
         boot_button_.OnPressDown([this]() {
+            ClearSuppressedBootClickOnPress();
             // 标定模式下不处理长按
             if (calibrate_mode == 1) {
                 return;
@@ -1444,6 +1445,7 @@ public:
     void SetEmotion(const char* name) override {
         board_->ReleaseWakeForEmotion();
         if (board_->display_ != nullptr && name != nullptr) {
+            RememberDisplayEmotion(name);
             board_->display_->SetEmotion(name);
         }
     }

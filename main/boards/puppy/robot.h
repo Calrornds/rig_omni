@@ -24,6 +24,7 @@ void StoreActionId(uint8_t value);
 int LoadCalibrateMode();
 void StoreCalibrateMode(int value);
 void SuppressNextBootClick();
+void ClearSuppressedBootClickOnPress();
 bool ConsumeSuppressedBootClick();
 uint8_t LoadMotorLoad(int index);
 void StoreMotorLoad(int index, uint8_t value);

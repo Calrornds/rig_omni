@@ -53,3 +53,7 @@ inline bool ZeroPosBlocksEqual(const uint32_t* left, const uint32_t* right, size
 inline bool ZeroPosFlashNeedsRewrite(bool nvs_valid, bool flash_valid, bool blocks_equal) {
     return nvs_valid && flash_valid && !blocks_equal;
 }
+
+inline bool ZeroPosShouldDropStaleNvs(bool nvs_saved) {
+    return !nvs_saved;
+}

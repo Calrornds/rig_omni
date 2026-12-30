@@ -389,7 +389,12 @@ void Application::HandleActivationDoneEvent() {
     display->SetChatMessage("system", "");
 
     // Release OTA object after activation is complete
-#if !CONFIG_BOARD_TYPE_PUPPY
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    ota_activation_done_.store(true);
+    if (OtaObjectMayRelease(true, ota_retry_task_running_.load())) {
+        ota_.reset();
+    }
+#else
     ota_.reset();
 #endif
     auto& board = Board::GetInstance();
@@ -415,16 +420,14 @@ void Application::ActivationTask() {
     // Initialize the protocol
     InitializeProtocol();
 
-    // Signal completion to main loop
-    xEventGroupSetBits(event_group_, MAIN_EVENT_ACTIVATION_DONE);
-
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
     if (ota_retry_later_.load() && ota_) {
         StartSilentOtaRetry();
-    } else {
-        Schedule([this]() { ota_.reset(); });
     }
 #endif
+
+    // Signal completion to main loop
+    xEventGroupSetBits(event_group_, MAIN_EVENT_ACTIVATION_DONE);
 }
 
 void Application::CheckAssetsVersion() {
@@ -582,6 +585,17 @@ void Application::CheckNewVersion() {
         }
 
         if (ota_->HasNewVersion()) {
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+            const bool turn_active = DeviceTurnActive(static_cast<int>(GetDeviceState()),
+                                                      static_cast<int>(kDeviceStateConnecting),
+                                                      static_cast<int>(kDeviceStateListening),
+                                                      static_cast<int>(kDeviceStateSpeaking));
+            if (!OtaUpgradeMayStart(ota_silent_retry_.load(), turn_active)) {
+                ESP_LOGW(TAG, "Firmware update deferred until the current turn ends");
+                ota_retry_later_.store(true);
+                return;
+            }
+#endif
             if (UpgradeFirmware(ota_->GetFirmwareUrl(), ota_->GetFirmwareVersion())) {
                 return; // This line will never be reached after reboot
             }
@@ -623,12 +637,17 @@ void Application::StartSilentOtaRetry() {
                 vTaskDelay(pdMS_TO_TICKS(1000));
             }
         }
-        app->Schedule([app]() { app->ota_.reset(); });
         app->ota_retry_task_running_.store(false);
+        if (OtaObjectMayRelease(app->ota_activation_done_.load(), false)) {
+            app->Schedule([app]() { app->ota_.reset(); });
+        }
         vTaskDelete(NULL);
     }, "ota_retry", 4096 * 2, this, 2, nullptr) != pdPASS) {
         ota_retry_task_running_.store(false);
-        Schedule([this]() { ota_.reset(); });
+        ota_retry_later_.store(false);
+        if (OtaObjectMayRelease(ota_activation_done_.load(), false)) {
+            Schedule([this]() { ota_.reset(); });
+        }
     }
 }
 #endif

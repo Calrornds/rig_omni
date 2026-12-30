@@ -163,6 +163,7 @@ private:
     std::atomic<bool> ota_retry_later_{false};
     std::atomic<bool> ota_silent_retry_{false};
     std::atomic<bool> ota_retry_task_running_{false};
+    std::atomic<bool> ota_activation_done_{false};
 #endif
     TaskHandle_t idle_open_task_ = nullptr;
     int session_retry_seconds_ = 5;

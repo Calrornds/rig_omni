@@ -32,3 +32,9 @@ inline bool OtaRetryMayAlert(bool silent_retry, bool turn_active) {
 inline bool DeviceTurnActive(int device_state, int connecting, int listening, int speaking) {
     return device_state == connecting || device_state == listening || device_state == speaking;
 }
+inline bool OtaUpgradeMayStart(bool silent_retry, bool turn_active) {
+    return !silent_retry || !turn_active;
+}
+inline bool OtaObjectMayRelease(bool activation_done, bool retry_running) {
+    return activation_done && !retry_running;
+}

@@ -55,6 +55,12 @@ int main() {
     Expect(ChooseZeroPosSource(true, true) == ZeroPosSource::Nvs &&
                !ZeroPosBlocksEqual(old_flash, recalibrated, 5),
            "NVS still wins over a stale flash copy");
+    Expect(ZeroPosShouldDropStaleNvs(false),
+           "a failed NVS save drops the old NVS calibration");
+    Expect(!ZeroPosShouldDropStaleNvs(true),
+           "a successful NVS save keeps the new NVS calibration");
+    Expect(ChooseZeroPosSource(false, true) == ZeroPosSource::Flash,
+           "after a failed NVS save the new flash copy is the one restored");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";

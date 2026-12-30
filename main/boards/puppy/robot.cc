@@ -21,6 +21,7 @@
 #include "display.h"
 #include "display_emotion.h"
 #include "settings.h"
+#include "boot_click_suppress.h"
 #include "zero_pos_store.h"
 
 static const char* TAG = "ROBOT";
@@ -40,14 +41,22 @@ uint8_t actionLoop_FLAG = 0;
 float vx = 0.0;
 float vyaw = 0.0;
 int calibrate_mode = 0;
-static std::atomic<bool> g_suppress_boot_click{false};
+static BootClickSuppress g_suppress_boot_click;
+
+static uint32_t BootClickNowMs() {
+    return static_cast<uint32_t>(esp_timer_get_time() / 1000);
+}
 
 void SuppressNextBootClick() {
-    g_suppress_boot_click.store(true, std::memory_order_release);
+    ArmBootClickSuppress(&g_suppress_boot_click, BootClickNowMs());
+}
+
+void ClearSuppressedBootClickOnPress() {
+    ClearBootClickSuppressOnPress(&g_suppress_boot_click, LoadCalibrateMode() == 1, BootClickNowMs());
 }
 
 bool ConsumeSuppressedBootClick() {
-    return g_suppress_boot_click.exchange(false, std::memory_order_acq_rel);
+    return ConsumeBootClickSuppress(&g_suppress_boot_click, BootClickNowMs());
 }
 
 int LoadCalibrateMode() {
@@ -105,6 +114,11 @@ static bool SaveZeroPosNvs(const uint32_t* data) {
     return settings.SetBlob("zero", blob);
 }
 
+static void DropStaleZeroPosNvs() {
+    Settings settings("cal", true);
+    settings.EraseKey("zero");
+}
+
 static bool SaveZeroPosFlash(const uint32_t* data) {
     esp_err_t err = esp_flash_erase_region(NULL, FLASH_ZERO_POS_ADDR, 4096);
     if (err != ESP_OK) {
@@ -127,13 +141,21 @@ void WriteZeroPos(){
     }
     if (!ZeroPosBlockValid(data, MOTOR_NUM)) {
         printf("Rejected zero position outside 200 to 2800");
+        auto display = Board::GetInstance().GetDisplay();
+        if (display != nullptr) {
+            display->ShowNotification("Calibration rejected");
+        }
         return;
     }
     for(int i=0;i<MOTOR_NUM;i++){
         motor[i].ZeroPos = data[i];
     }
-    if (!SaveZeroPosNvs(data)) {
+    const bool nvs_saved = SaveZeroPosNvs(data);
+    if (!nvs_saved) {
         printf("Failed to write zero position to NVS");
+    }
+    if (ZeroPosShouldDropStaleNvs(nvs_saved)) {
+        DropStaleZeroPosNvs();
     }
     if (!SaveZeroPosFlash(data)) {
         printf("Failed to write zero position to flash");

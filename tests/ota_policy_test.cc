@@ -73,6 +73,18 @@ int main() {
     Expect(OtaRetryMayAlert(false, false), "a foreground OTA retry may alert when idle");
     Expect(DeviceTurnActive(2, 1, 2, 3), "listening is a turn");
     Expect(!DeviceTurnActive(0, 1, 2, 3), "idle is not a turn");
+    Expect(!OtaUpgradeMayStart(true, true),
+           "a silent OTA retry does not start an update during a turn");
+    Expect(OtaUpgradeMayStart(true, false),
+           "a silent OTA retry may start an update when idle");
+    Expect(OtaUpgradeMayStart(false, true),
+           "a foreground OTA check may still start an update");
+    Expect(!OtaObjectMayRelease(false, false),
+           "ota_ stays alive until activation has finished");
+    Expect(!OtaObjectMayRelease(true, true),
+           "ota_ stays alive while the silent retry is running");
+    Expect(OtaObjectMayRelease(true, false),
+           "ota_ is released after activation and the silent retry");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";
