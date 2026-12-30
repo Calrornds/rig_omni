@@ -920,7 +920,9 @@ void Application::HandleWakeWordDetectedEvent() {
         return;
     }
     if (IdleOpenHoldsChannel(opening_idle_session_.load())) {
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
         audio_service_.EnableWakeWordDetection(true);
+#endif
         return;
     }
 
@@ -971,7 +973,9 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
         if (state == kDeviceStateConnecting) {
             SetDeviceState(kDeviceStateIdle);
         }
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
         audio_service_.EnableWakeWordDetection(true);
+#endif
         return;
     }
     if (state == kDeviceStateConnecting) {
@@ -1367,9 +1371,11 @@ struct IdleOpenFirmwareOps {
             self->session_stable_ticks_ = 0;
         }
         idle_open_channel = {};
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
         if (self->GetDeviceState() == kDeviceStateIdle) {
             self->audio_service_.EnableWakeWordDetection(true);
         }
+#endif
     }
 
     static void End() { vTaskDelete(NULL); }

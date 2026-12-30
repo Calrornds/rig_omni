@@ -1,3 +1,7 @@
+#ifndef CONFIG_BOARD_TYPE_PUPPY
+#define CONFIG_BOARD_TYPE_PUPPY 1
+#endif
+
 #include "../main/display/speaker_palette.h"
 #include "../main/protocols/ota_policy.h"
 
@@ -119,13 +123,21 @@ int main() {
     Expect(finish.find("EnableWakeWordDetection(true)") != std::string::npos,
            "idle open Finish turns wake word detection back on");
 
-    Expect(blufi.find("Recv STA PASSWORD : %s") == std::string::npos,
-           "BluFi log does not print the Wi-Fi password");
+    const std::string blufi_puppy = SliceBetween(blufi, "#if defined(CONFIG_BOARD_TYPE_PUPPY)\n            ESP_LOGI(BLUFI_TAG, \"Recv STA PASSWORD\");",
+                                                 "#else");
+    Expect(!blufi_puppy.empty() && blufi_puppy.find("Recv STA PASSWORD : %s") == std::string::npos,
+           "Puppy BluFi log does not print the Wi-Fi password");
     Expect(blufi.find("Recv STA PASSWORD") != std::string::npos, "BluFi still logs that a password arrived");
-    Expect(afsk.find("Password: %s") == std::string::npos, "acoustic log does not print the Wi-Fi password");
-    Expect(afsk.find("password received") != std::string::npos ||
-               afsk.find("Password received") != std::string::npos,
-           "acoustic path still logs that a password arrived");
+    Expect(blufi.find("#else\n            ESP_LOGI(BLUFI_TAG, \"Recv STA PASSWORD : %s\"") != std::string::npos,
+           "non-Puppy BluFi log keeps the main password text");
+    const std::string afsk_puppy = SliceBetween(afsk, "#if defined(CONFIG_BOARD_TYPE_PUPPY)\n                        ESP_LOGI(kLogTag, \"WiFi SSID: %s, password received\"",
+                                                "#else");
+    Expect(!afsk_puppy.empty() && afsk_puppy.find("Password: %s") == std::string::npos,
+           "Puppy acoustic log does not print the Wi-Fi password");
+    Expect(afsk.find("password received") != std::string::npos,
+           "Puppy acoustic path still logs that a password arrived");
+    Expect(afsk.find("Password: %s") != std::string::npos,
+           "non-Puppy acoustic log keeps the main password text");
 
     Expect(wifi_board.find("IsInitialized()") != std::string::npos,
            "Wi-Fi config mode checks that the network manager is initialized");
@@ -133,9 +145,10 @@ int main() {
                                            "bool WifiBoard::IsInWifiConfigMode()");
     Expect(enter.find("IsInitialized()") != std::string::npos,
            "EnterWifiConfigMode refuses to start before StartNetwork");
-    Expect(CountNeedle(blufi, "esp_netif_create_default_wifi_sta()") <= 1,
-           "BluFi creates the STA netif in one helper");
-    Expect(blufi.find("EnsureStaNetif") != std::string::npos, "BluFi uses one STA create helper");
+    Expect(blufi.find("EnsureStaNetif") != std::string::npos, "Puppy BluFi uses one STA create helper");
+    Expect(blufi.find("#else\n    // 确保 WiFi 已初始化") != std::string::npos &&
+               blufi.find("#else\n            // WiFi STA netif 已由 wifi_station 创建") != std::string::npos,
+           "non-Puppy BluFi keeps the main STA create sites");
 
     const std::string leave_triple = SliceBetween(robot, "Triple click: Exit calibration mode",
                                                   "click_count = 0");
@@ -166,18 +179,22 @@ int main() {
     const std::string sync = SliceBetween(puppy_board, "void SyncPantallitaDisplayLocked()",
                                           "void StartPantallitaRuntime()");
     Expect(sync.find("HideCanvas()") != std::string::npos, "closing the canvas still hides it");
-    Expect(sync.find("ApplyDisplayEmotion") != std::string::npos ||
-               sync.find("SetEmotion") != std::string::npos,
-           "closing the canvas restores the face");
+    Expect(sync.find("ApplyDisplayEmotion(display_, \"neutral\")") != std::string::npos,
+           "closing the canvas paints neutral");
 
-    Expect(lang.find("Code::en_US))") == std::string::npos,
-           "saved language is not capped at en-US");
+    Expect(lang.find("lang < kLangCount") != std::string::npos,
+           "Puppy saved language uses the full language count");
+    Expect(lang.find("lang <= static_cast<int>(Code::en_US)") != std::string::npos,
+           "non-Puppy saved language keeps the main en-US bound");
     Expect(lang.find("Code::es") != std::string::npos, "Puppy default language is Spanish");
     Expect(lang.find("CONFIG_BOARD_TYPE_PUPPY") != std::string::npos,
            "Spanish default is Puppy only");
     Expect(!es_json.empty() && es_json.find("\"type\": \"es\"") != std::string::npos,
            "Spanish language.json exists");
     Expect(cmake.find("locales/es/") != std::string::npos, "CMake embeds Spanish locale sounds");
+    Expect(cmake.find("if(CONFIG_BOARD_TYPE_PUPPY)") != std::string::npos &&
+               cmake.find("--puppy") != std::string::npos,
+           "Spanish locale generation is Puppy only");
 
     Expect(robot.find("nvs") != std::string::npos || robot.find("Settings") != std::string::npos,
            "calibration is stored in NVS");

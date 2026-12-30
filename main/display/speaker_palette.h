@@ -3,6 +3,12 @@
 #include <cstdint>
 #include <cstring>
 
+#if defined(__has_include)
+#if __has_include("sdkconfig.h")
+#include "sdkconfig.h"
+#endif
+#endif
+
 #include "grok_eye_glyph.h"
 #include "grok_eye_happy_glyph.h"
 
@@ -97,8 +103,14 @@ inline bool ParseSpeakerMessage(const char* speaker, const char* accent, Speaker
         face.background = 0x12BFA8;
     } else if (std::strcmp(speaker, "chief") == 0) {
         face.background = 0x2B72F6;
+#if !defined(CONFIG_BOARD_TYPE_PUPPY)
+        face.emotions = EmotionScope::Query;
+#endif
     } else if (std::strcmp(speaker, "linxis-jr") == 0 || std::strcmp(speaker, "junior") == 0) {
         face.background = 0xF59B1A;
+#if !defined(CONFIG_BOARD_TYPE_PUPPY)
+        face.emotions = EmotionScope::Query;
+#endif
     } else if (std::strcmp(speaker, "bot") == 0) {
         uint32_t color = 0;
         if (!ParseAccentColor(accent, &color)) {
@@ -106,6 +118,9 @@ inline bool ParseSpeakerMessage(const char* speaker, const char* accent, Speaker
         }
         face.background = color;
         face.foreground = 0xFFFFFF;
+#if !defined(CONFIG_BOARD_TYPE_PUPPY)
+        face.emotions = EmotionScope::Query;
+#endif
     } else {
         return false;
     }

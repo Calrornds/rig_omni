@@ -4,6 +4,7 @@
 #include "esp_log.h"
 #include "display.h"
 #include "ssid_manager.h"
+#include "sdkconfig.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -85,7 +86,11 @@ namespace audio_wifi_config
                     if (newline_position != std::string::npos) {
                         wifi_ssid = data_buffer.decoded_text->substr(0, newline_position);
                         wifi_password = data_buffer.decoded_text->substr(newline_position + 1);
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
                         ESP_LOGI(kLogTag, "WiFi SSID: %s, password received", wifi_ssid.c_str());
+#else
+                        ESP_LOGI(kLogTag, "WiFi SSID: %s, Password: %s", wifi_ssid.c_str(), wifi_password.c_str());
+#endif
                     } else {
                         ESP_LOGE(kLogTag, "Invalid data format, no newline character found");
                         continue;

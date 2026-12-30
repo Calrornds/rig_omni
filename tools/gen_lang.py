@@ -93,7 +93,7 @@ def embed_symbol(base, lang_prefix_str=None):
     return f'_binary_{cleaned}'
 
 
-def generate_header(output_path):
+def generate_header(output_path, include_es=False):
     # Derive asset dir from output path
     main_dir = os.path.dirname(output_path)            # main/assets
     if os.path.basename(main_dir) == 'assets':
@@ -101,6 +101,8 @@ def generate_header(output_path):
     assets_dir = os.path.join(main_dir, 'assets')
 
     langs = scan_languages(assets_dir)
+    if not include_es:
+        langs = [lang for lang in langs if lang != 'es']
     if not langs:
         raise ValueError(f'No language directories found under {assets_dir}/locales/')
 
@@ -149,7 +151,11 @@ def generate_header(output_path):
     print(f'  board-specific: {len(board_sounds)} sounds')
 
     # ---- Generate code ----
-    enum_values = ', '.join(lang_prefix(l) for l in langs)
+    stable_codes = {'en-US': 0, 'zh-CN': 1, 'es': 2}
+    enum_values = ', '.join(
+        f'{lang_prefix(l)} = {stable_codes[l]}' if l in stable_codes else lang_prefix(l)
+        for l in langs
+    )
 
     # String dispatch functions
     strings_code = []
@@ -265,10 +271,11 @@ def generate_header(output_path):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Generate runtime multi-language config header')
     parser.add_argument('--output', required=True, help='Output header file path')
+    parser.add_argument('--puppy', action='store_true', help='Include the Spanish locale')
     args = parser.parse_args()
 
     try:
-        generate_header(args.output)
+        generate_header(args.output, include_es=args.puppy)
         print('Success!')
     except Exception as e:
         print(f'Error: {e}')
