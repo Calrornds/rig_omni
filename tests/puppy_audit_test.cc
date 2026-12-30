@@ -107,8 +107,9 @@ int main() {
     Expect(!check.empty(), "CheckNewVersion is present");
     Expect(check.find("OtaCheckBlocksProtocol") != std::string::npos,
            "CheckNewVersion asks whether an OTA failure still blocks protocol");
-    Expect(check.find("ota_defer_allowed_") != std::string::npos,
-           "CheckNewVersion defers the OTA retry only on the first failure");
+    Expect(check.find("OtaCheckBlocksProtocol") != std::string::npos &&
+               check.find("ota_retry_later_") != std::string::npos,
+           "CheckNewVersion defers the OTA retry whenever a websocket url is stored");
     Expect(check.find("websocket") != std::string::npos, "CheckNewVersion reads the stored websocket url");
 
     const std::string wake = SliceBetween(application, "void Application::HandleWakeWordDetectedEvent()",
@@ -136,8 +137,12 @@ int main() {
            "Puppy acoustic log does not print the Wi-Fi password");
     Expect(afsk.find("password received") != std::string::npos,
            "Puppy acoustic path still logs that a password arrived");
+    Expect(afsk.find("#if defined(CONFIG_BOARD_TYPE_PUPPY)\n                    ESP_LOGI(kLogTag, \"Received text data\");") != std::string::npos,
+           "Puppy acoustic path does not print the decoded credential text");
     Expect(afsk.find("Password: %s") != std::string::npos,
            "non-Puppy acoustic log keeps the main password text");
+    Expect(afsk.find("Received text data: %s") != std::string::npos,
+           "non-Puppy acoustic log keeps the main decoded text");
 
     Expect(wifi_board.find("IsInitialized()") != std::string::npos,
            "Wi-Fi config mode checks that the network manager is initialized");
@@ -179,8 +184,8 @@ int main() {
     const std::string sync = SliceBetween(puppy_board, "void SyncPantallitaDisplayLocked()",
                                           "void StartPantallitaRuntime()");
     Expect(sync.find("HideCanvas()") != std::string::npos, "closing the canvas still hides it");
-    Expect(sync.find("ApplyDisplayEmotion(display_, \"neutral\")") != std::string::npos,
-           "closing the canvas paints neutral");
+    Expect(sync.find("ApplyDisplayEmotion(display_, LastDisplayEmotion())") != std::string::npos,
+           "closing the canvas restores the last face");
 
     Expect(lang.find("lang < kLangCount") != std::string::npos,
            "Puppy saved language uses the full language count");
@@ -201,6 +206,18 @@ int main() {
     Expect(robot.find("FLASH_ZERO_POS_ADDR") != std::string::npos ||
                robot_h.find("FLASH_ZERO_POS_ADDR") != std::string::npos,
            "legacy flash calibration is still readable once");
+    Expect(robot.find("SaveZeroPosFlash") != std::string::npos,
+           "saving calibration also updates the flash copy");
+    Expect(robot.find("ZeroPosFlashNeedsRewrite") != std::string::npos,
+           "a stale flash copy is rewritten from NVS");
+    Expect(robot.find("ZeroPosBlockValid") != std::string::npos,
+           "saving calibration validates the 200 to 2800 range");
+    Expect(application.find("ota_defer_allowed_") == std::string::npos,
+           "OTA deferral is not limited to the first failure");
+    Expect(application.find("StartSilentOtaRetry") != std::string::npos,
+           "a deferred OTA check retries in the background");
+    Expect(application.find("OtaRetryMayAlert") != std::string::npos,
+           "background OTA retries ask whether an alert is allowed");
     Expect(partitions.find("assets") != std::string::npos && partitions.find("0x800000") != std::string::npos,
            "partition table stays unchanged");
 

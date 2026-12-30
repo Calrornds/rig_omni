@@ -161,7 +161,8 @@ private:
     std::atomic<bool> opening_idle_session_{false};
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
     std::atomic<bool> ota_retry_later_{false};
-    std::atomic<bool> ota_defer_allowed_{true};
+    std::atomic<bool> ota_silent_retry_{false};
+    std::atomic<bool> ota_retry_task_running_{false};
 #endif
     TaskHandle_t idle_open_task_ = nullptr;
     int session_retry_seconds_ = 5;
@@ -196,6 +197,9 @@ private:
     // Helper methods
     void CheckAssetsVersion();
     void CheckNewVersion();
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    void StartSilentOtaRetry();
+#endif
     void InitializeProtocol();
     void SetListeningMode(ListeningMode mode);
     ListeningMode GetDefaultListeningMode() const;

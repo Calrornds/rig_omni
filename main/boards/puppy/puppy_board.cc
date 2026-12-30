@@ -427,7 +427,7 @@ private:
         // 保持原有的单击功能
         boot_button_.OnClick([this]() {
             // 标定模式下不处理单击（三连击由 detect_triple_click 处理）
-            if (calibrate_mode == 1) {
+            if (calibrate_mode == 1 || ConsumeSuppressedBootClick()) {
                 return;
             }
             if (RigSafetyBootClick(rig_script_running()) == RigBootClick::EmergencyStop) {
@@ -1108,7 +1108,7 @@ private:
         if (!PantallitaWantsDisplay()) {
             if (display_->CanvasVisible()) {
                 display_->HideCanvas();
-                ApplyDisplayEmotion(display_, "neutral");
+                ApplyDisplayEmotion(display_, LastDisplayEmotion());
             }
             PantallitaClearDirty();
             return;

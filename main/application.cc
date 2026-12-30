@@ -418,11 +418,12 @@ void Application::ActivationTask() {
     // Signal completion to main loop
     xEventGroupSetBits(event_group_, MAIN_EVENT_ACTIVATION_DONE);
 
-#if CONFIG_BOARD_TYPE_PUPPY
-    if (ota_retry_later_.exchange(false) && ota_) {
-        CheckNewVersion();
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (ota_retry_later_.load() && ota_) {
+        StartSilentOtaRetry();
+    } else {
+        Schedule([this]() { ota_.reset(); });
     }
-    Schedule([this]() { ota_.reset(); });
 #endif
 }
 
@@ -492,7 +493,13 @@ void Application::CheckNewVersion() {
     auto& board = Board::GetInstance();
     while (true) {
         auto display = board.GetDisplay();
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+        if (!ota_silent_retry_.load()) {
+            display->SetStatus(Lang::Strings::CHECKING_NEW_VERSION());
+        }
+#else
         display->SetStatus(Lang::Strings::CHECKING_NEW_VERSION());
+#endif
 
         esp_err_t err = ota_->CheckVersion();
         if (err != ESP_OK) {
@@ -500,9 +507,8 @@ void Application::CheckNewVersion() {
             Settings ws_settings("websocket", false);
             const bool has_bridge_websocket_url =
                 !ws_settings.GetString("url").empty() || CONFIG_WEBSOCKET_URL[0] != '\0';
-            if (ota_defer_allowed_.load() && !OtaCheckBlocksProtocol(false, has_bridge_websocket_url)) {
+            if (!OtaCheckBlocksProtocol(false, has_bridge_websocket_url)) {
                 ESP_LOGW(TAG, "Check new version failed, continuing with stored websocket url");
-                ota_defer_allowed_.store(false);
                 ota_retry_later_.store(true);
                 return;
             }
@@ -517,7 +523,19 @@ void Application::CheckNewVersion() {
             snprintf(error_message, sizeof(error_message), "code=%d, url=%s", err, ota_->GetCheckVersionUrl().c_str());
             char buffer[256];
             snprintf(buffer, sizeof(buffer), Lang::Strings::CHECK_NEW_VERSION_FAILED(), retry_delay, error_message);
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+            const bool turn_active = DeviceTurnActive(static_cast<int>(GetDeviceState()),
+                                                      static_cast<int>(kDeviceStateConnecting),
+                                                      static_cast<int>(kDeviceStateListening),
+                                                      static_cast<int>(kDeviceStateSpeaking));
+            if (OtaRetryMayAlert(ota_silent_retry_.load(), turn_active)) {
+                Alert(Lang::Strings::ERROR(), buffer, "cloud_slash", BOARD_SOUND(EXCLAMATION, EXCLAMATION));
+            } else {
+                ESP_LOGW(TAG, "Check new version failed: %s", buffer);
+            }
+#else
             Alert(Lang::Strings::ERROR(), buffer, "cloud_slash", BOARD_SOUND(EXCLAMATION, EXCLAMATION));
+#endif
 
             ESP_LOGW(TAG, "Check new version failed, retry in %d seconds (%d/%d)", retry_delay, retry_count, MAX_RETRY);
             for (int i = 0; i < retry_delay; i++) {
@@ -572,9 +590,48 @@ void Application::CheckNewVersion() {
 
         // No new version, mark the current version as valid
         ota_->MarkCurrentVersionValid();
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+        ota_retry_later_.store(false);
+#endif
         break;
     }
 }
+
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+void Application::StartSilentOtaRetry() {
+    if (ota_retry_task_running_.exchange(true)) {
+        return;
+    }
+    if (xTaskCreate([](void* arg) {
+        Application* app = static_cast<Application*>(arg);
+        while (app->ota_retry_later_.load() && app->ota_) {
+            const bool turn_active = DeviceTurnActive(static_cast<int>(app->GetDeviceState()),
+                                                      static_cast<int>(kDeviceStateConnecting),
+                                                      static_cast<int>(kDeviceStateListening),
+                                                      static_cast<int>(kDeviceStateSpeaking));
+            if (turn_active) {
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                continue;
+            }
+            app->ota_silent_retry_.store(true);
+            app->CheckNewVersion();
+            app->ota_silent_retry_.store(false);
+            if (!app->ota_retry_later_.load()) {
+                break;
+            }
+            for (int i = 0; i < 60 && app->ota_retry_later_.load(); i++) {
+                vTaskDelay(pdMS_TO_TICKS(1000));
+            }
+        }
+        app->Schedule([app]() { app->ota_.reset(); });
+        app->ota_retry_task_running_.store(false);
+        vTaskDelete(NULL);
+    }, "ota_retry", 4096 * 2, this, 2, nullptr) != pdPASS) {
+        ota_retry_task_running_.store(false);
+        Schedule([this]() { ota_.reset(); });
+    }
+}
+#endif
 
 void Application::InitializeProtocol() {
     auto& board = Board::GetInstance();
@@ -1166,6 +1223,9 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
     Alert(Lang::Strings::OTA_UPGRADE(), Lang::Strings::UPGRADING(), "download", BOARD_SOUND(UPGRADE, UPGRADE));
     vTaskDelay(pdMS_TO_TICKS(3000));
 
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    const DeviceState resume_state = GetDeviceState();
+#endif
     SetDeviceState(kDeviceStateUpgrading);
 
     std::string message = std::string(Lang::Strings::NEW_VERSION()) + version_info;
@@ -1190,6 +1250,13 @@ bool Application::UpgradeFirmware(const std::string& url, const std::string& ver
         board.SetPowerSaveLevel(GetUserPowerSaveLevel()); // Restore power save level
         Alert(Lang::Strings::ERROR(), Lang::Strings::UPGRADE_FAILED(), "circle_xmark", BOARD_SOUND(EXCLAMATION, EXCLAMATION));
         vTaskDelay(pdMS_TO_TICKS(3000));
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+        if (resume_state == kDeviceStateActivating) {
+            SetDeviceState(kDeviceStateActivating);
+        } else {
+            SetDeviceState(kDeviceStateIdle);
+        }
+#endif
         return false;
     } else {
         // Upgrade success, reboot immediately

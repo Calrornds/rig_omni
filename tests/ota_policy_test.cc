@@ -66,6 +66,13 @@ int main() {
     Expect(OtaCheckBlocksProtocol(false, false),
            "without a stored websocket url an OTA failure still blocks");
     Expect(!OtaCheckBlocksProtocol(true, false), "a successful OTA check does not block");
+    Expect(!OtaCheckBlocksProtocol(false, true),
+           "a later OTA failure with a stored websocket url still does not block");
+    Expect(!OtaRetryMayAlert(true, false), "a silent OTA retry does not alert");
+    Expect(!OtaRetryMayAlert(false, true), "an OTA retry does not alert during a turn");
+    Expect(OtaRetryMayAlert(false, false), "a foreground OTA retry may alert when idle");
+    Expect(DeviceTurnActive(2, 1, 2, 3), "listening is a turn");
+    Expect(!DeviceTurnActive(0, 1, 2, 3), "idle is not a turn");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";

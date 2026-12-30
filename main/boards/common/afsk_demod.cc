@@ -77,8 +77,13 @@ namespace audio_wifi_config
             if (data_buffer.ProcessProbabilityData(probabilities, 0.5f)) {
                 // If complete data was received, extract WiFi credentials
                 if (data_buffer.decoded_text.has_value()) {
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+                    ESP_LOGI(kLogTag, "Received text data");
+                    display->SetChatMessage("system", "Wi-Fi credentials received");
+#else
                     ESP_LOGI(kLogTag, "Received text data: %s", data_buffer.decoded_text->c_str());
                     display->SetChatMessage("system", data_buffer.decoded_text->c_str());
+#endif
                     
                     // Split SSID and password by newline character
                     std::string wifi_ssid, wifi_password;

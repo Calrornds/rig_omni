@@ -190,7 +190,13 @@ def generate_header(output_path, include_es=False):
         base_upper = base.upper()
 
         # Fallback language for languages that don't have this file
-        fallback_lang = list(langs_with)[0]
+        if include_es:
+            if 'en-US' in langs_with:
+                fallback_lang = 'en-US'
+            else:
+                fallback_lang = sorted(langs_with)[0]
+        else:
+            fallback_lang = list(langs_with)[0]
 
         sounds_code.append(f'')
         sounds_code.append(f'        // Sound: {base}')

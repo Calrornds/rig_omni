@@ -2,6 +2,7 @@
 #include "dog_move.h"
 #include "lulu_ble.h"
 #include "imu.h"
+#include <atomic>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,7 @@
 #include "display.h"
 #include "display_emotion.h"
 #include "settings.h"
+#include "zero_pos_store.h"
 
 static const char* TAG = "ROBOT";
 
@@ -38,6 +40,15 @@ uint8_t actionLoop_FLAG = 0;
 float vx = 0.0;
 float vyaw = 0.0;
 int calibrate_mode = 0;
+static std::atomic<bool> g_suppress_boot_click{false};
+
+void SuppressNextBootClick() {
+    g_suppress_boot_click.store(true, std::memory_order_release);
+}
+
+bool ConsumeSuppressedBootClick() {
+    return g_suppress_boot_click.exchange(false, std::memory_order_acq_rel);
+}
 
 int LoadCalibrateMode() {
     return __atomic_load_n(&calibrate_mode, __ATOMIC_ACQUIRE);
@@ -79,10 +90,8 @@ void set_action_loop_flag(uint8_t flag){
 }
 
 static bool ApplyZeroPosData(const uint32_t* data) {
-    for (int i = 0; i < MOTOR_NUM; i++) {
-        if (data[i] < 200 || data[i] > 2800) {
-            return false;
-        }
+    if (!ZeroPosBlockValid(data, MOTOR_NUM)) {
+        return false;
     }
     for (int i = 0; i < MOTOR_NUM; i++) {
         motor[i].ZeroPos = data[i];
@@ -96,43 +105,79 @@ static bool SaveZeroPosNvs(const uint32_t* data) {
     return settings.SetBlob("zero", blob);
 }
 
+static bool SaveZeroPosFlash(const uint32_t* data) {
+    esp_err_t err = esp_flash_erase_region(NULL, FLASH_ZERO_POS_ADDR, 4096);
+    if (err != ESP_OK) {
+        printf("Failed to erase zero position flash region");
+        return false;
+    }
+    err = esp_flash_write(NULL, data, FLASH_ZERO_POS_ADDR, sizeof(uint32_t) * MOTOR_NUM);
+    if (err != ESP_OK) {
+        printf("Failed to write zero position to flash");
+        return false;
+    }
+    return true;
+}
+
 void WriteZeroPos(){
     uint32_t data[MOTOR_NUM];
     for(int i=0;i<MOTOR_NUM;i++){
         data[i] = motor[i].FbPos;
-        motor[i].ZeroPos = motor[i].FbPos;
         printf("write zeropos [%d]: %d\r\n", i, motor[i].FbPos);
+    }
+    if (!ZeroPosBlockValid(data, MOTOR_NUM)) {
+        printf("Rejected zero position outside 200 to 2800");
+        return;
+    }
+    for(int i=0;i<MOTOR_NUM;i++){
+        motor[i].ZeroPos = data[i];
     }
     if (!SaveZeroPosNvs(data)) {
         printf("Failed to write zero position to NVS");
     }
+    if (!SaveZeroPosFlash(data)) {
+        printf("Failed to write zero position to flash");
+    }
 }
 
 bool ReadZeroPos(){
-    uint32_t data[MOTOR_NUM] = {0};
+    uint32_t nvs_data[MOTOR_NUM] = {0};
+    uint32_t flash_data[MOTOR_NUM] = {0};
+    bool nvs_valid = false;
+    bool flash_valid = false;
     Settings settings("cal", false);
     std::string blob;
-    if (settings.GetBlob("zero", &blob) && blob.size() == sizeof(data)) {
-        memcpy(data, blob.data(), sizeof(data));
-        if (ApplyZeroPosData(data)) {
+    if (settings.GetBlob("zero", &blob) && blob.size() == sizeof(nvs_data)) {
+        memcpy(nvs_data, blob.data(), sizeof(nvs_data));
+        nvs_valid = ZeroPosBlockValid(nvs_data, MOTOR_NUM);
+    }
+    esp_err_t err = esp_flash_read(NULL, flash_data, FLASH_ZERO_POS_ADDR, sizeof(flash_data));
+    if (err == ESP_OK) {
+        flash_valid = ZeroPosBlockValid(flash_data, MOTOR_NUM);
+    }
+    switch (ChooseZeroPosSource(nvs_valid, flash_valid)) {
+        case ZeroPosSource::Nvs:
+            if (!ApplyZeroPosData(nvs_data)) {
+                return false;
+            }
+            if (ZeroPosFlashNeedsRewrite(nvs_valid, flash_valid,
+                                         ZeroPosBlocksEqual(nvs_data, flash_data, MOTOR_NUM))) {
+                SaveZeroPosFlash(nvs_data);
+            }
             return true;
-        }
+        case ZeroPosSource::Flash:
+            if (!ApplyZeroPosData(flash_data)) {
+                return false;
+            }
+            SaveZeroPosNvs(flash_data);
+            return true;
+        case ZeroPosSource::None:
+            for(int i=0;i<MOTOR_NUM;i++){
+                motor[i].ZeroPos = zero_buffer_default[i];
+            }
+            return false;
     }
-    esp_err_t err = esp_flash_read(NULL, data, FLASH_ZERO_POS_ADDR, sizeof(data));
-    for(int i=0;i<MOTOR_NUM;i++){
-        printf("zeropos [%d]: %ld\r\n", i, data[i]);
-    }
-    if (err != ESP_OK) {
-        for(int i=0;i<MOTOR_NUM;i++){
-            motor[i].ZeroPos = zero_buffer_default[i];
-        }
-        return false;
-    }
-    if (!ApplyZeroPosData(data)) {
-        return false;
-    }
-    SaveZeroPosNvs(data);
-    return true;
+    return false;
 }
 
 void InitZeroPos(){
@@ -248,6 +293,7 @@ void detect_triple_click() {
                         ESP_LOGI("ROBOT", "Triple click: Exit calibration mode");
                         WriteZeroPos();
                         EnableAllMotor(1);
+                        SuppressNextBootClick();
                         while (gpio_get_level(GPIO_NUM_0) == 0) {
                             vTaskDelay(pdMS_TO_TICKS(20));
                         }

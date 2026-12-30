@@ -23,6 +23,8 @@ uint8_t LoadActionId();
 void StoreActionId(uint8_t value);
 int LoadCalibrateMode();
 void StoreCalibrateMode(int value);
+void SuppressNextBootClick();
+bool ConsumeSuppressedBootClick();
 uint8_t LoadMotorLoad(int index);
 void StoreMotorLoad(int index, uint8_t value);
 extern uint8_t ACTION_DONE;
