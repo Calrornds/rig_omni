@@ -204,18 +204,22 @@ int main() {
     Expect(claude.emotions == EmotionScope::Full && gemini.emotions == EmotionScope::Full &&
                nemo.emotions == EmotionScope::Full,
            "claude gemini and nemo keep every emotion");
-    Expect(chief.emotions == EmotionScope::Query && junior.emotions == EmotionScope::Query &&
-               bot.emotions == EmotionScope::Query,
-           "chief junior and bot stay on query emotions");
+    Expect(chief.emotions == EmotionScope::Full && junior.emotions == EmotionScope::Full &&
+               bot.emotions == EmotionScope::Full,
+           "chief junior and bot keep every emotion");
     Expect(std::strcmp(EmotionForSpeaker(claude, "happy"), "happy") == 0, "claude keeps happy");
     Expect(std::strcmp(EmotionForSpeaker(claude, "cool"), "cool") == 0, "claude keeps cool");
     Expect(std::strcmp(EmotionForSpeaker(claude, "winking"), "winking") == 0, "claude keeps winking");
     Expect(std::strcmp(EmotionForSpeaker(claude, "sad"), "sad") == 0, "claude keeps sad");
-    Expect(std::strcmp(EmotionForSpeaker(chief, "cool"), "neutral") == 0, "chief maps cool back to neutral");
-    Expect(std::strcmp(EmotionForSpeaker(chief, "winking"), "neutral") == 0 &&
-               std::strcmp(EmotionForSpeaker(junior, "winking"), "neutral") == 0 &&
-               std::strcmp(EmotionForSpeaker(bot, "winking"), "neutral") == 0,
-           "chief junior and bot map winking back to neutral");
+    Expect(std::strcmp(EmotionForSpeaker(chief, "cool"), "cool") == 0, "chief keeps cool");
+    Expect(std::strcmp(EmotionForSpeaker(chief, "sleepy"), "sleepy") == 0 &&
+               std::strcmp(EmotionForSpeaker(junior, "sleepy"), "sleepy") == 0 &&
+               std::strcmp(EmotionForSpeaker(bot, "sleepy"), "sleepy") == 0,
+           "chief junior and bot keep sleepy");
+    Expect(std::strcmp(EmotionForSpeaker(chief, "winking"), "winking") == 0 &&
+               std::strcmp(EmotionForSpeaker(junior, "winking"), "winking") == 0 &&
+               std::strcmp(EmotionForSpeaker(bot, "winking"), "winking") == 0,
+           "chief junior and bot keep winking");
     Expect(std::strcmp(EmotionForSpeaker(nemo, "winking"), "winking") == 0, "nemo keeps winking");
     const uint16_t wink_lid_nemo = Rgb888ToPanel565(0x505050);
     Expect(RecolorFacePixel(wink_lid_nemo, 164, 120, 240, nemo, PixelRect{}, PixelRect{}, FaceMood::Open, true, false,

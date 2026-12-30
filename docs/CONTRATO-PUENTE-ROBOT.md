@@ -43,9 +43,9 @@ Ningún otro campo forma parte del contrato. El puente no manda los hex de las p
 - `gemini`: degradado vertical `#3B1278` → `#D92B8A`. Lleva todas las emociones con ojos anime, y conserva los accesorios de cada emoción.
 - `nemo`: fondo turquesa `#12BFA8` y ojos blancos `#FFFFFF`. Lleva todas las emociones del Puppy.
 - `claude`: fondo terracota `#D97757` y ojos blancos. Lleva las 21 emociones del Puppy: asterisco en las 13 de ojo abierto y arcos, lentes y accesorios de Original en `happy`, `laughing`, `confident`, `delicious`, `kiss`, `relaxed`, `sleepy` y `cool`.
-- `chief`: fondo azul `#2B72F6` y ojos blancos `#FFFFFF`. Solo `listen`, `thinking` y `neutral`.
-- `linxis-jr` y `junior`: fondo naranja `#F59B1A` y ojos blancos `#FFFFFF`. Solo `listen`, `thinking` y `neutral`.
-- `bot`: fondo sólido del `accent` y ojos blancos `#FFFFFF`. Solo `listen`, `thinking` y `neutral`.
+- `chief`: fondo azul `#2B72F6` y ojos blancos `#FFFFFF`. Solo `listen`, `thinking` y `neutral`. En RIG-Puppy lleva las emociones del Puppy que tienen EAF, incluida `sleepy`.
+- `linxis-jr` y `junior`: fondo naranja `#F59B1A` y ojos blancos `#FFFFFF`. Solo `listen`, `thinking` y `neutral`. En RIG-Puppy llevan las emociones del Puppy que tienen EAF, incluida `sleepy`.
+- `bot`: fondo sólido del `accent` y ojos blancos `#FFFFFF`. Solo `listen`, `thinking` y `neutral`. En RIG-Puppy lleva las emociones del Puppy que tienen EAF, incluida `sleepy`.
 
 El robot no tiene LEDs RGB. El láser solo prende y apaga. Ni el láser ni un LED se usan para este color.
 

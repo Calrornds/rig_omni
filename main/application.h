@@ -12,6 +12,7 @@
 #include <deque>
 #include <memory>
 
+#include "sdkconfig.h"
 #include "protocol.h"
 #include "call_message.h"
 #include "ota.h"
@@ -158,6 +159,12 @@ private:
     bool idle_websocket_ = false;
     bool remote_call_ = false;
     std::atomic<bool> opening_idle_session_{false};
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    std::atomic<bool> ota_retry_later_{false};
+    std::atomic<bool> ota_silent_retry_{false};
+    std::atomic<bool> ota_retry_task_running_{false};
+    std::atomic<bool> ota_activation_done_{false};
+#endif
     TaskHandle_t idle_open_task_ = nullptr;
     int session_retry_seconds_ = 5;
     int session_retry_wait_ = 0;
@@ -191,6 +198,9 @@ private:
     // Helper methods
     void CheckAssetsVersion();
     void CheckNewVersion();
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    void StartSilentOtaRetry();
+#endif
     void InitializeProtocol();
     void SetListeningMode(ListeningMode mode);
     ListeningMode GetDefaultListeningMode() const;

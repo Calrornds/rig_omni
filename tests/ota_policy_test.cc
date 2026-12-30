@@ -61,6 +61,31 @@ int main() {
            "a different host on the Luwu domain does not erase NVS");
     Expect(!ActivationChallengeErasesNvs(""), "an empty check URL does not erase NVS");
 
+    Expect(!OtaCheckBlocksProtocol(false, true),
+           "a stored websocket url lets protocol start after an OTA failure");
+    Expect(OtaCheckBlocksProtocol(false, false),
+           "without a stored websocket url an OTA failure still blocks");
+    Expect(!OtaCheckBlocksProtocol(true, false), "a successful OTA check does not block");
+    Expect(!OtaCheckBlocksProtocol(false, true),
+           "a later OTA failure with a stored websocket url still does not block");
+    Expect(!OtaRetryMayAlert(true, false), "a silent OTA retry does not alert");
+    Expect(!OtaRetryMayAlert(false, true), "an OTA retry does not alert during a turn");
+    Expect(OtaRetryMayAlert(false, false), "a foreground OTA retry may alert when idle");
+    Expect(DeviceTurnActive(2, 1, 2, 3), "listening is a turn");
+    Expect(!DeviceTurnActive(0, 1, 2, 3), "idle is not a turn");
+    Expect(!OtaUpgradeMayStart(true, true),
+           "a silent OTA retry does not start an update during a turn");
+    Expect(OtaUpgradeMayStart(true, false),
+           "a silent OTA retry may start an update when idle");
+    Expect(OtaUpgradeMayStart(false, true),
+           "a foreground OTA check may still start an update");
+    Expect(!OtaObjectMayRelease(false, false),
+           "ota_ stays alive until activation has finished");
+    Expect(!OtaObjectMayRelease(true, true),
+           "ota_ stays alive while the silent retry is running");
+    Expect(OtaObjectMayRelease(true, false),
+           "ota_ is released after activation and the silent retry");
+
     if (failures != 0) {
         std::cout << failures << " failed\n";
         return 1;

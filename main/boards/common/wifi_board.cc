@@ -231,6 +231,12 @@ void WifiBoard::StartWifiConfigMode() {
 
 void WifiBoard::EnterWifiConfigMode() {
     ESP_LOGI(TAG, "EnterWifiConfigMode called");
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (!WifiManager::GetInstance().IsInitialized()) {
+        ESP_LOGW(TAG, "EnterWifiConfigMode ignored until StartNetwork");
+        return;
+    }
+#endif
     GetDisplay()->ShowNotification(Lang::Strings::ENTERING_WIFI_CONFIG_MODE());
 
     auto& app = Application::GetInstance();

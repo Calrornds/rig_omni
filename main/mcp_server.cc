@@ -19,6 +19,7 @@
 #include "settings.h"
 #include "lvgl_theme.h"
 #include "lvgl_display.h"
+#include "sdkconfig.h"
 
 #define TAG "MCP"
 
@@ -246,7 +247,11 @@ void McpServer::AddCommonTools() {
     AddTool("self.set_language",
         "Set the device display and voice language.\n"
         "Args:\n"
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+        "  `language`: Language code - `zh-CN` (Simplified Chinese), `en-US` (English) or `es` (Spanish)\n"
+#else
         "  `language`: Language code - `zh-CN` (Simplified Chinese) or `en-US` (English)\n"
+#endif
         "Return:\n"
         "  The current language code applied.",
         PropertyList({
@@ -260,9 +265,18 @@ void McpServer::AddCommonTools() {
             } else if (lang == "zh-CN") {
                 Lang::SetLanguage(Lang::Code::zh_CN);
                 return std::string("Language set to: zh-CN");
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+            } else if (lang == "es") {
+                Lang::SetLanguage(Lang::Code::es);
+                return std::string("Language set to: es");
+            } else {
+                throw std::runtime_error("Unsupported language: " + lang + ". Supported: zh-CN, en-US, es");
+            }
+#else
             } else {
                 throw std::runtime_error("Unsupported language: " + lang + ". Supported: zh-CN, en-US");
             }
+#endif
         }
     );
 

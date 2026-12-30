@@ -14,6 +14,7 @@
 #include "board_config.h"
 
 #include "display/emote_display.h"
+#include "display_emotion.h"
 #include "eye_color.h"
 
 #include <wifi_manager.h>
@@ -266,8 +267,7 @@ private:
         TickWake();
     }
 
-    void CancelWake(GrokiWakeCancelReason reason) {
-        std::lock_guard<std::mutex> lock(wake_apply_mu_);
+    void CancelWakeLocked(GrokiWakeCancelReason reason) {
         if (reason == GrokiWakeCancelReason::Stop) {
             wake_stop_.store(true);
         } else if (reason == GrokiWakeCancelReason::Interaction) {
@@ -279,9 +279,15 @@ private:
         }
     }
 
+    void CancelWake(GrokiWakeCancelReason reason) {
+        std::lock_guard<std::mutex> lock(wake_apply_mu_);
+        CancelWakeLocked(reason);
+    }
+
     void ReleaseWakeForEmotion() override {
+        std::lock_guard<std::mutex> lock(wake_apply_mu_);
         if (GrokiWakeActive() || GrokiWakeOwnsDisplay()) {
-            CancelWake(GrokiWakeCancelReason::Interaction);
+            CancelWakeLocked(GrokiWakeCancelReason::Interaction);
         }
     }
 
@@ -362,6 +368,7 @@ private:
 
         // 记录按键按下时间，并启动定时器
         boot_button_.OnPressDown([this]() {
+            ClearSuppressedBootClickOnPress();
             // 标定模式下不处理长按
             if (calibrate_mode == 1) {
                 return;
@@ -421,7 +428,7 @@ private:
         // 保持原有的单击功能
         boot_button_.OnClick([this]() {
             // 标定模式下不处理单击（三连击由 detect_triple_click 处理）
-            if (calibrate_mode == 1) {
+            if (calibrate_mode == 1 || ConsumeSuppressedBootClick()) {
                 return;
             }
             if (RigSafetyBootClick(rig_script_running()) == RigBootClick::EmergencyStop) {
@@ -476,19 +483,13 @@ private:
                 vTaskDelay(pdMS_TO_TICKS(200));
             }
             EnableAllMotor(0);
-            // Show calibration mode emotion
-            if (display_) {
-                display_->SetEmotion("calibration");
-            }
+            ApplyDisplayEmotion(display_, "calibration");
         }
         if(mode==0 && LoadCalibrateMode()==1){
             WriteZeroPos();
             EnableAllMotor(1);
             StoreCalibrateMode(0);
-            // Reset to normal emotion when exiting calibration mode
-            if (display_) {
-                display_->SetEmotion("neutral");
-            }
+            ApplyDisplayEmotion(display_, "neutral");
         }
     }
 
@@ -1108,6 +1109,7 @@ private:
         if (!PantallitaWantsDisplay()) {
             if (display_->CanvasVisible()) {
                 display_->HideCanvas();
+                ApplyDisplayEmotion(display_, LastDisplayEmotion());
             }
             PantallitaClearDirty();
             return;
@@ -1308,10 +1310,7 @@ public:
         CancelWake(GrokiWakeCancelReason::Calibration);
         ESP_LOGW(TAG, "Device needs calibration, entering calibration mode");
 
-        // Keep the calibration emotion; wake must not overwrite it with sleepy.
-        if (display) {
-            display->SetEmotion("calibration");
-        }
+        ApplyDisplayEmotion(display, "calibration");
         
         // 播放进入标定语音
         audio.PlaySound(Lang::Sounds::OGG_CALIBRATION_ENTER());
@@ -1332,10 +1331,7 @@ public:
         // 播放退出标定语音
         audio.PlaySound(Lang::Sounds::OGG_CALIBRATION_EXIT());
         
-        // 恢复正常表情
-        if (display) {
-            display->SetEmotion("neutral");
-        }
+        ApplyDisplayEmotion(display, "neutral");
         
         vTaskDelay(pdMS_TO_TICKS(1000));  // 等待语音播放
     }
@@ -1449,6 +1445,7 @@ public:
     void SetEmotion(const char* name) override {
         board_->ReleaseWakeForEmotion();
         if (board_->display_ != nullptr && name != nullptr) {
+            RememberDisplayEmotion(name);
             board_->display_->SetEmotion(name);
         }
     }

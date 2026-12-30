@@ -2,6 +2,7 @@
 #include "dog_move.h"
 #include "lulu_ble.h"
 #include "imu.h"
+#include <atomic>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,10 @@
 #include "application.h"
 #include "board.h"
 #include "display.h"
+#include "display_emotion.h"
+#include "settings.h"
+#include "boot_click_suppress.h"
+#include "zero_pos_store.h"
 
 static const char* TAG = "ROBOT";
 
@@ -36,6 +41,23 @@ uint8_t actionLoop_FLAG = 0;
 float vx = 0.0;
 float vyaw = 0.0;
 int calibrate_mode = 0;
+static BootClickSuppress g_suppress_boot_click;
+
+static uint32_t BootClickNowMs() {
+    return static_cast<uint32_t>(esp_timer_get_time() / 1000);
+}
+
+void SuppressNextBootClick() {
+    ArmBootClickSuppress(&g_suppress_boot_click, BootClickNowMs());
+}
+
+void ClearSuppressedBootClickOnPress() {
+    ClearBootClickSuppressOnPress(&g_suppress_boot_click, LoadCalibrateMode() == 1, BootClickNowMs());
+}
+
+bool ConsumeSuppressedBootClick() {
+    return ConsumeBootClickSuppress(&g_suppress_boot_click, BootClickNowMs());
+}
 
 int LoadCalibrateMode() {
     return __atomic_load_n(&calibrate_mode, __ATOMIC_ACQUIRE);
@@ -76,45 +98,108 @@ void set_action_loop_flag(uint8_t flag){
     }
 }
 
+static bool ApplyZeroPosData(const uint32_t* data) {
+    if (!ZeroPosBlockValid(data, MOTOR_NUM)) {
+        return false;
+    }
+    for (int i = 0; i < MOTOR_NUM; i++) {
+        motor[i].ZeroPos = data[i];
+    }
+    return true;
+}
+
+static bool SaveZeroPosNvs(const uint32_t* data) {
+    Settings settings("cal", true);
+    std::string blob(reinterpret_cast<const char*>(data), sizeof(uint32_t) * MOTOR_NUM);
+    return settings.SetBlob("zero", blob);
+}
+
+static void DropStaleZeroPosNvs() {
+    Settings settings("cal", true);
+    settings.EraseKey("zero");
+}
+
+static bool SaveZeroPosFlash(const uint32_t* data) {
+    esp_err_t err = esp_flash_erase_region(NULL, FLASH_ZERO_POS_ADDR, 4096);
+    if (err != ESP_OK) {
+        printf("Failed to erase zero position flash region");
+        return false;
+    }
+    err = esp_flash_write(NULL, data, FLASH_ZERO_POS_ADDR, sizeof(uint32_t) * MOTOR_NUM);
+    if (err != ESP_OK) {
+        printf("Failed to write zero position to flash");
+        return false;
+    }
+    return true;
+}
+
 void WriteZeroPos(){
     uint32_t data[MOTOR_NUM];
     for(int i=0;i<MOTOR_NUM;i++){
         data[i] = motor[i].FbPos;
-        motor[i].ZeroPos = motor[i].FbPos;
         printf("write zeropos [%d]: %d\r\n", i, motor[i].FbPos);
     }
-    esp_err_t err = esp_flash_erase_region(NULL, FLASH_ZERO_POS_ADDR, 4096);
-    if (err != ESP_OK) {
-        printf("Failed to erase zero position flash region");
+    if (!ZeroPosBlockValid(data, MOTOR_NUM)) {
+        printf("Rejected zero position outside 200 to 2800");
+        auto display = Board::GetInstance().GetDisplay();
+        if (display != nullptr) {
+            display->ShowNotification("Calibration rejected");
+        }
         return;
     }
-    err = esp_flash_write(NULL, data, FLASH_ZERO_POS_ADDR, sizeof(data));
-    if (err != ESP_OK) {
+    for(int i=0;i<MOTOR_NUM;i++){
+        motor[i].ZeroPos = data[i];
+    }
+    const bool nvs_saved = SaveZeroPosNvs(data);
+    if (!nvs_saved) {
+        printf("Failed to write zero position to NVS");
+    }
+    if (ZeroPosShouldDropStaleNvs(nvs_saved)) {
+        DropStaleZeroPosNvs();
+    }
+    if (!SaveZeroPosFlash(data)) {
         printf("Failed to write zero position to flash");
-        return;
     }
 }
 
 bool ReadZeroPos(){
-    uint32_t data[MOTOR_NUM] = {0};
-    esp_err_t err = esp_flash_read(NULL, data, FLASH_ZERO_POS_ADDR, sizeof(data));
-    for(int i=0;i<MOTOR_NUM;i++){
-        printf("zeropos [%d]: %ld\r\n", i, data[i]);
+    uint32_t nvs_data[MOTOR_NUM] = {0};
+    uint32_t flash_data[MOTOR_NUM] = {0};
+    bool nvs_valid = false;
+    bool flash_valid = false;
+    Settings settings("cal", false);
+    std::string blob;
+    if (settings.GetBlob("zero", &blob) && blob.size() == sizeof(nvs_data)) {
+        memcpy(nvs_data, blob.data(), sizeof(nvs_data));
+        nvs_valid = ZeroPosBlockValid(nvs_data, MOTOR_NUM);
     }
-    if (err != ESP_OK) {
-        for(int i=0;i<MOTOR_NUM;i++){
-            motor[i].ZeroPos = zero_buffer_default[i];
-        }
-        return false;
+    esp_err_t err = esp_flash_read(NULL, flash_data, FLASH_ZERO_POS_ADDR, sizeof(flash_data));
+    if (err == ESP_OK) {
+        flash_valid = ZeroPosBlockValid(flash_data, MOTOR_NUM);
     }
-    for(int i=0;i<MOTOR_NUM;i++){
-        if(data[i]<200||data[i]>2800){
+    switch (ChooseZeroPosSource(nvs_valid, flash_valid)) {
+        case ZeroPosSource::Nvs:
+            if (!ApplyZeroPosData(nvs_data)) {
+                return false;
+            }
+            if (ZeroPosFlashNeedsRewrite(nvs_valid, flash_valid,
+                                         ZeroPosBlocksEqual(nvs_data, flash_data, MOTOR_NUM))) {
+                SaveZeroPosFlash(nvs_data);
+            }
+            return true;
+        case ZeroPosSource::Flash:
+            if (!ApplyZeroPosData(flash_data)) {
+                return false;
+            }
+            SaveZeroPosNvs(flash_data);
+            return true;
+        case ZeroPosSource::None:
+            for(int i=0;i<MOTOR_NUM;i++){
+                motor[i].ZeroPos = zero_buffer_default[i];
+            }
             return false;
-        }else{
-            motor[i].ZeroPos = data[i];
-        }
     }
-    return true;
+    return false;
 }
 
 void InitZeroPos(){
@@ -229,13 +314,13 @@ void detect_triple_click() {
                         // 退出标定模式：保存零点并启用舵机
                         ESP_LOGI("ROBOT", "Triple click: Exit calibration mode");
                         WriteZeroPos();
-                        StoreCalibrateMode(0);
                         EnableAllMotor(1);
-                        // 恢复正常表情
-                        Board::GetInstance().ReleaseWakeForEmotion();
-                        if (display) {
-                            display->SetEmotion("neutral");
+                        SuppressNextBootClick();
+                        while (gpio_get_level(GPIO_NUM_0) == 0) {
+                            vTaskDelay(pdMS_TO_TICKS(20));
                         }
+                        StoreCalibrateMode(0);
+                        ApplyDisplayEmotion(display, "neutral");
                     }
                     click_count = 0;
                     first_click_time = 0;
