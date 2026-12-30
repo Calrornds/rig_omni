@@ -1,12 +1,66 @@
 #include "settings.h"
 
 #include <esp_log.h>
+#include <nvs.h>
 #include <nvs_flash.h>
+
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+#include "factory_store.h"
+#endif
 
 #define TAG "Settings"
 
+namespace {
+
+bool ReadNvsString(nvs_handle_t handle, const char* key, std::string* value) {
+    if (handle == 0 || value == nullptr) {
+        return false;
+    }
+    size_t length = 0;
+    if (nvs_get_str(handle, key, nullptr, &length) != ESP_OK) {
+        return false;
+    }
+    value->resize(length);
+    if (nvs_get_str(handle, key, value->data(), &length) != ESP_OK) {
+        value->clear();
+        return false;
+    }
+    while (!value->empty() && value->back() == '\0') {
+        value->pop_back();
+    }
+    return true;
+}
+
+bool ReadNvsBlob(nvs_handle_t handle, const char* key, std::string* value) {
+    if (handle == 0 || value == nullptr) {
+        return false;
+    }
+    size_t length = 0;
+    if (nvs_get_blob(handle, key, nullptr, &length) != ESP_OK) {
+        return false;
+    }
+    value->assign(length, '\0');
+    if (length == 0) {
+        return true;
+    }
+    if (nvs_get_blob(handle, key, &(*value)[0], &length) != ESP_OK) {
+        value->clear();
+        return false;
+    }
+    value->resize(length);
+    return true;
+}
+
+}  // namespace
+
 Settings::Settings(const std::string& ns, bool read_write) : ns_(ns), read_write_(read_write) {
     nvs_open(ns.c_str(), read_write_ ? NVS_READWRITE : NVS_READONLY, &nvs_handle_);
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (FactoryStoreReady()) {
+        nvs_open_from_partition(kFactoryPartitionName, ns.c_str(),
+                                read_write_ ? NVS_READWRITE : NVS_READONLY, &nvs_fab_handle_);
+    }
+#endif
 }
 
 Settings::~Settings() {
@@ -16,37 +70,63 @@ Settings::~Settings() {
         }
         nvs_close(nvs_handle_);
     }
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (nvs_fab_handle_ != 0) {
+        if (read_write_ && fab_dirty_) {
+            ESP_ERROR_CHECK(nvs_commit(nvs_fab_handle_));
+        }
+        nvs_close(nvs_fab_handle_);
+    }
+#endif
 }
 
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+bool Settings::UseFactory(const std::string& key) const {
+    return nvs_fab_handle_ != 0 && FactoryKeyIsProtected(ns_.c_str(), key.c_str());
+}
+#endif
+
 std::string Settings::GetString(const std::string& key, const std::string& default_value) {
-    if (nvs_handle_ == 0) {
-        return default_value;
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (UseFactory(key)) {
+        std::string factory_value;
+        if (ReadNvsString(nvs_fab_handle_, key.c_str(), &factory_value)) {
+            return factory_value;
+        }
     }
-
-    size_t length = 0;
-    if (nvs_get_str(nvs_handle_, key.c_str(), nullptr, &length) != ESP_OK) {
-        return default_value;
-    }
-
+#endif
     std::string value;
-    value.resize(length);
-    ESP_ERROR_CHECK(nvs_get_str(nvs_handle_, key.c_str(), value.data(), &length));
-    while (!value.empty() && value.back() == '\0') {
-        value.pop_back();
+    if (!ReadNvsString(nvs_handle_, key.c_str(), &value)) {
+        return default_value;
     }
     return value;
 }
 
 void Settings::SetString(const std::string& key, const std::string& value) {
-    if (read_write_) {
-        ESP_ERROR_CHECK(nvs_set_str(nvs_handle_, key.c_str(), value.c_str()));
-        dirty_ = true;
-    } else {
+    if (!read_write_) {
         ESP_LOGW(TAG, "Namespace %s is not open for writing", ns_.c_str());
+        return;
     }
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (UseFactory(key)) {
+        ESP_ERROR_CHECK(nvs_set_str(nvs_fab_handle_, key.c_str(), value.c_str()));
+        fab_dirty_ = true;
+        return;
+    }
+#endif
+    ESP_ERROR_CHECK(nvs_set_str(nvs_handle_, key.c_str(), value.c_str()));
+    dirty_ = true;
 }
 
 int32_t Settings::GetInt(const std::string& key, int32_t default_value) {
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (UseFactory(key)) {
+        int32_t factory_value = 0;
+        if (nvs_get_i32(nvs_fab_handle_, key.c_str(), &factory_value) == ESP_OK) {
+            return factory_value;
+        }
+    }
+#endif
     if (nvs_handle_ == 0) {
         return default_value;
     }
@@ -59,15 +139,30 @@ int32_t Settings::GetInt(const std::string& key, int32_t default_value) {
 }
 
 void Settings::SetInt(const std::string& key, int32_t value) {
-    if (read_write_) {
-        ESP_ERROR_CHECK(nvs_set_i32(nvs_handle_, key.c_str(), value));
-        dirty_ = true;
-    } else {
+    if (!read_write_) {
         ESP_LOGW(TAG, "Namespace %s is not open for writing", ns_.c_str());
+        return;
     }
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (UseFactory(key)) {
+        ESP_ERROR_CHECK(nvs_set_i32(nvs_fab_handle_, key.c_str(), value));
+        fab_dirty_ = true;
+        return;
+    }
+#endif
+    ESP_ERROR_CHECK(nvs_set_i32(nvs_handle_, key.c_str(), value));
+    dirty_ = true;
 }
 
 bool Settings::GetBool(const std::string& key, bool default_value) {
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (UseFactory(key)) {
+        uint8_t factory_value = 0;
+        if (nvs_get_u8(nvs_fab_handle_, key.c_str(), &factory_value) == ESP_OK) {
+            return factory_value != 0;
+        }
+    }
+#endif
     if (nvs_handle_ == 0) {
         return default_value;
     }
@@ -80,53 +175,70 @@ bool Settings::GetBool(const std::string& key, bool default_value) {
 }
 
 void Settings::SetBool(const std::string& key, bool value) {
-    if (read_write_) {
-        ESP_ERROR_CHECK(nvs_set_u8(nvs_handle_, key.c_str(), value ? 1 : 0));
-        dirty_ = true;
-    } else {
+    if (!read_write_) {
         ESP_LOGW(TAG, "Namespace %s is not open for writing", ns_.c_str());
+        return;
     }
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (UseFactory(key)) {
+        ESP_ERROR_CHECK(nvs_set_u8(nvs_fab_handle_, key.c_str(), value ? 1 : 0));
+        fab_dirty_ = true;
+        return;
+    }
+#endif
+    ESP_ERROR_CHECK(nvs_set_u8(nvs_handle_, key.c_str(), value ? 1 : 0));
+    dirty_ = true;
 }
 
 void Settings::EraseKey(const std::string& key) {
-    if (read_write_) {
-        auto ret = nvs_erase_key(nvs_handle_, key.c_str());
+    if (!read_write_) {
+        ESP_LOGW(TAG, "Namespace %s is not open for writing", ns_.c_str());
+        return;
+    }
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (UseFactory(key)) {
+        auto ret = nvs_erase_key(nvs_fab_handle_, key.c_str());
         if (ret != ESP_ERR_NVS_NOT_FOUND) {
             ESP_ERROR_CHECK(ret);
-            dirty_ = true;
+            fab_dirty_ = true;
         }
-    } else {
-        ESP_LOGW(TAG, "Namespace %s is not open for writing", ns_.c_str());
+        return;
+    }
+#endif
+    auto ret = nvs_erase_key(nvs_handle_, key.c_str());
+    if (ret != ESP_ERR_NVS_NOT_FOUND) {
+        ESP_ERROR_CHECK(ret);
+        dirty_ = true;
     }
 }
 
 bool Settings::GetBlob(const std::string& key, std::string* value) {
-    if (value == nullptr || nvs_handle_ == 0) {
-        return false;
-    }
-    size_t length = 0;
-    esp_err_t err = nvs_get_blob(nvs_handle_, key.c_str(), nullptr, &length);
-    if (err != ESP_OK) {
-        return false;
-    }
-    value->assign(length, '\0');
-    if (length == 0) {
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (UseFactory(key) && ReadNvsBlob(nvs_fab_handle_, key.c_str(), value)) {
         return true;
     }
-    err = nvs_get_blob(nvs_handle_, key.c_str(), &(*value)[0], &length);
-    if (err != ESP_OK) {
-        value->clear();
-        return false;
-    }
-    value->resize(length);
-    return true;
+#endif
+    return ReadNvsBlob(nvs_handle_, key.c_str(), value);
 }
 
 bool Settings::SetBlob(const std::string& key, const std::string& value) {
-    if (!read_write_ || nvs_handle_ == 0) {
+    if (!read_write_) {
         return false;
     }
     const void* data = value.empty() ? static_cast<const void*>("") : static_cast<const void*>(value.data());
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    if (UseFactory(key)) {
+        esp_err_t err = nvs_set_blob(nvs_fab_handle_, key.c_str(), data, value.size());
+        if (err != ESP_OK) {
+            return false;
+        }
+        fab_dirty_ = true;
+        return true;
+    }
+#endif
+    if (nvs_handle_ == 0) {
+        return false;
+    }
     esp_err_t err = nvs_set_blob(nvs_handle_, key.c_str(), data, value.size());
     if (err != ESP_OK) {
         return false;
