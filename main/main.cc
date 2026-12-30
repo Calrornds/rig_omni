@@ -9,6 +9,9 @@
 
 #include "application.h"
 #include "assets/lang_config.h"
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+#include "factory_store.h"
+#endif
 
 #define TAG "main"
 
@@ -22,6 +25,10 @@ extern "C" void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    FactoryStoreInit();
+#endif
 
     // Initialize language from NVS (before Application starts)
     Lang::Initialize();

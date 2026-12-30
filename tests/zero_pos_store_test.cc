@@ -62,6 +62,21 @@ int main() {
     Expect(ChooseZeroPosSource(false, true) == ZeroPosSource::Flash,
            "after a failed NVS save the new flash copy is the one restored");
 
+    Expect(ChooseFactoryZeroPosSource(true, true, true, true, true) == FactoryZeroPosSource::Factory,
+           "a valid factory calibration wins over flash and nvs");
+    Expect(ChooseFactoryZeroPosSource(true, true, false, true, true) == FactoryZeroPosSource::Flash,
+           "with factory ready, flash wins when the factory blob is missing");
+    Expect(ChooseFactoryZeroPosSource(true, false, false, false, true) == FactoryZeroPosSource::Nvs,
+           "before migration, nvs is used only when factory and flash are missing");
+    Expect(ChooseFactoryZeroPosSource(true, true, false, false, true) == FactoryZeroPosSource::None,
+           "after migration, leftover nvs does not restore calibration");
+    Expect(ChooseFactoryZeroPosSource(false, false, false, true, true) == FactoryZeroPosSource::Nvs,
+           "without nvs_fab, nvs wins over flash");
+    Expect(ChooseFactoryZeroPosSource(false, false, false, true, false) == FactoryZeroPosSource::Flash,
+           "without nvs_fab, flash is used when nvs is missing");
+    Expect(ChooseFactoryZeroPosSource(false, false, false, false, false) == FactoryZeroPosSource::None,
+           "without nvs_fab, no valid copy means uncalibrated");
+
     if (failures != 0) {
         std::cout << failures << " failed\n";
         return 1;

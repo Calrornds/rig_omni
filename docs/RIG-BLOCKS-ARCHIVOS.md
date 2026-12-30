@@ -4,7 +4,7 @@ El IDE lista, lee, sube y borra scripts con las mismas instrucciones Python que 
 
 ## Topes
 
-El almacén es NVS, namespace `rigfs`, una clave por archivo. La partición de datos sigue siendo la de `partitions/16m.csv`: NVS de 16 KB, dos ranuras OTA y `assets` hasta el final de los 16 MB. Esa tabla no se cambió.
+El almacén es NVS, namespace `rigfs`, una clave por archivo. La partición de datos es la de `partitions/16m.csv`: NVS de 16 KB, `nvs_fab`, dos ranuras OTA y `assets` hasta el final de los 16 MB. Los scripts viven en la partición `nvs`.
 
 - Como máximo 3 archivos.
 - Como máximo 1200 bytes por archivo.
@@ -16,7 +16,7 @@ El almacén es NVS, namespace `rigfs`, una clave por archivo. La partición de d
 
 ## Borrado del botón
 
-Una pulsación de 3 segundos del botón borra todo NVS (`nvs_flash_erase` en el Puppy). Los scripts se pierden con ese borrado, igual que el Wi-Fi y los emparejamientos. El sector `0xFFF000` de la posición cero de los servos no guarda scripts.
+Una pulsación de 3 segundos del botón llama a `nvs_flash_erase` en el Puppy. Esa llamada borra la partición `nvs`. Los scripts se pierden con ese borrado, igual que el Wi-Fi y los emparejamientos. No borra `nvs_fab`. El sector `0xFFF000` de la posición cero de los servos no guarda scripts.
 
 ## Sin autorun
 

@@ -4,6 +4,10 @@
 #include <string>
 #include <nvs_flash.h>
 
+#if __has_include("sdkconfig.h")
+#include "sdkconfig.h"
+#endif
+
 class Settings {
 public:
     Settings(const std::string& ns, bool read_write = false);
@@ -25,6 +29,11 @@ private:
     nvs_handle_t nvs_handle_ = 0;
     bool read_write_ = false;
     bool dirty_ = false;
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    nvs_handle_t nvs_fab_handle_ = 0;
+    bool fab_dirty_ = false;
+    bool UseFactory(const std::string& key) const;
+#endif
 };
 
 #endif

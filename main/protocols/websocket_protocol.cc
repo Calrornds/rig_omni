@@ -4,6 +4,9 @@
 #include "application.h"
 #include "settings.h"
 #include "tunnel_access.h"
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+#include "factory_store.h"
+#endif
 
 #include <cstring>
 #include <cJSON.h>
@@ -125,7 +128,23 @@ bool WebsocketProtocol::OpenAudioChannel() {
         return false;
     }
 
-    for (const auto& header : TunnelHandshakeHeaders(access)) {
+    auto headers = TunnelHandshakeHeaders(access);
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+    std::string factory_url;
+    const bool factory_has_url =
+        FactoryStoreReadString("websocket", "url", &factory_url) && !factory_url.empty();
+    if (!FactoryMaySendAccessSecret(FactoryStoreReady(), factory_has_url,
+                                    SameTunnelHost(access.url, factory_url))) {
+        std::vector<NamedHeader> kept;
+        for (const auto& header : headers) {
+            if (header.name == "Authorization") {
+                kept.push_back(header);
+            }
+        }
+        headers.swap(kept);
+    }
+#endif
+    for (const auto& header : headers) {
         websocket_->SetHeader(header.name.c_str(), header.value.c_str());
     }
     websocket_->SetHeader("Protocol-Version", std::to_string(version_).c_str());

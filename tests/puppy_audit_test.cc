@@ -231,7 +231,9 @@ int main() {
     Expect(application.find("OtaRetryMayAlert") != std::string::npos,
            "background OTA retries ask whether an alert is allowed");
     Expect(partitions.find("assets") != std::string::npos && partitions.find("0x800000") != std::string::npos,
-           "partition table stays unchanged");
+           "assets partition stays at 0x800000");
+    Expect(partitions.find("ota_0") != std::string::npos && partitions.find("0x20000") != std::string::npos,
+           "ota_0 stays at 0x20000");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";
