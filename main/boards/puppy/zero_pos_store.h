@@ -62,11 +62,11 @@ inline FactoryZeroPosSource ChooseFactoryZeroPosSource(bool factory_ready, bool 
         }
         return FactoryZeroPosSource::None;
     }
-    if (flash_valid) {
-        return FactoryZeroPosSource::Flash;
-    }
     if (!migrated && nvs_valid) {
         return FactoryZeroPosSource::Nvs;
+    }
+    if (flash_valid) {
+        return FactoryZeroPosSource::Flash;
     }
     return FactoryZeroPosSource::None;
 }

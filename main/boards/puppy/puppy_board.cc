@@ -486,7 +486,9 @@ private:
             ApplyDisplayEmotion(display_, "calibration");
         }
         if(mode==0 && LoadCalibrateMode()==1){
-            WriteZeroPos();
+            if (!WriteZeroPos()) {
+                return;
+            }
             EnableAllMotor(1);
             StoreCalibrateMode(0);
             ApplyDisplayEmotion(display_, "neutral");

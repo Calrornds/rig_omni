@@ -88,7 +88,8 @@ int main() {
     Expect(std::strcmp(EmotionForSpeaker(bot, "cool"), "cool") == 0, "bot shows cool");
 
     const std::string application = ReadRepoFile("main/application.cc");
-    const std::string robot = ReadRepoFile("main/boards/puppy/robot.cc");
+    const std::string robot = ReadRepoFile("main/boards/puppy/zero_pos_io.cc");
+    const std::string robot_cc = ReadRepoFile("main/boards/puppy/robot.cc");
     const std::string robot_h = ReadRepoFile("main/boards/puppy/robot.h");
     const std::string puppy_board = ReadRepoFile("main/boards/puppy/puppy_board.cc");
     const std::string blufi = ReadRepoFile("main/boards/common/blufi.cpp");
@@ -98,8 +99,8 @@ int main() {
     const std::string cmake = ReadRepoFile("main/CMakeLists.txt");
     const std::string es_json = ReadRepoFile("main/assets/locales/es/language.json");
     const std::string partitions = ReadRepoFile("partitions/16m.csv");
-    Expect(!application.empty() && !robot.empty() && !puppy_board.empty() && !blufi.empty() &&
-               !afsk.empty() && !wifi_board.empty() && !lang.empty(),
+    Expect(!application.empty() && !robot.empty() && !robot_cc.empty() && !puppy_board.empty() &&
+               !blufi.empty() && !afsk.empty() && !wifi_board.empty() && !lang.empty(),
            "audit sources are readable");
 
     const std::string check = SliceBetween(application, "void Application::CheckNewVersion()",
@@ -155,12 +156,12 @@ int main() {
                blufi.find("#else\n            // WiFi STA netif 已由 wifi_station 创建") != std::string::npos,
            "non-Puppy BluFi keeps the main STA create sites");
 
-    const std::string leave_triple = SliceBetween(robot, "Triple click: Exit calibration mode",
+    const std::string leave_triple = SliceBetween(robot_cc, "Triple click: Exit calibration mode",
                                                   "click_count = 0");
     Expect(!leave_triple.empty(), "triple click exit path is present");
     Expect(leave_triple.find("gpio_get_level") != std::string::npos,
            "leaving calibration waits for the button release");
-    Expect(robot.find("ApplyDisplayEmotion") != std::string::npos,
+    Expect(robot_cc.find("ApplyDisplayEmotion") != std::string::npos,
            "robot paints through the unique wake path");
 
     const std::string check_cal = SliceBetween(puppy_board, "void CheckCalibration(",
@@ -212,8 +213,12 @@ int main() {
            "a stale flash copy is rewritten from NVS");
     Expect(robot.find("ZeroPosBlockValid") != std::string::npos,
            "saving calibration validates the 200 to 2800 range");
-    Expect(robot.find("ShowNotification(\"Calibration rejected\")") != std::string::npos,
+    Expect(robot.find("Lang::Strings::CALIBRATION_REJECTED()") != std::string::npos,
            "an out-of-range calibration shows a notice");
+    Expect(es_json.find("Calibración rechazada") != std::string::npos,
+           "the calibration reject notice is Spanish");
+    Expect(robot_cc.find("if (WriteZeroPos())") != std::string::npos,
+           "a rejected calibration stays in calibration mode");
     Expect(robot.find("DropStaleZeroPosNvs") != std::string::npos,
            "a failed NVS save drops the old calibration");
     Expect(puppy_board.find("ClearSuppressedBootClickOnPress") != std::string::npos,

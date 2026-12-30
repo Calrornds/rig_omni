@@ -34,6 +34,7 @@ int g_set_str_fail_budget = 0;
 int g_set_str_calls = 0;
 int g_set_str_fail_on_call = 0;
 bool g_commit_fails = false;
+bool g_open_fails = false;
 bool g_flash_cal_valid = false;
 uint32_t g_flash_cal[5] = {};
 esp_partition_t g_fab_partition = {
@@ -67,6 +68,9 @@ esp_err_t Open(const char* partition, const char* name, nvs_open_mode_t mode, nv
     if (partition == nullptr || name == nullptr || out == nullptr) {
         return ESP_FAIL;
     }
+    if (g_open_fails && std::strcmp(partition, "nvs") == 0) {
+        return ESP_FAIL;
+    }
     if (std::strcmp(partition, "nvs_fab") == 0 && !g_partition_present) {
         return ESP_FAIL;
     }
@@ -88,6 +92,7 @@ void HostNvsReset() {
     g_set_str_calls = 0;
     g_set_str_fail_on_call = 0;
     g_commit_fails = false;
+    g_open_fails = false;
     g_flash_cal_valid = false;
 }
 
@@ -100,6 +105,8 @@ void HostNvsSetStrFailBudget(int remaining_failures) { g_set_str_fail_budget = r
 void HostNvsSetStrFailOnCall(int call_number) { g_set_str_fail_on_call = call_number; }
 
 void HostNvsSetCommitFails(bool fails) { g_commit_fails = fails; }
+
+void HostNvsSetOpenFails(bool fails) { g_open_fails = fails; }
 
 void HostNvsEraseDefault() { g_store["nvs"].clear(); }
 
@@ -352,5 +359,24 @@ esp_err_t esp_flash_read(void* chip, void* buffer, uint32_t address, size_t leng
         return ESP_FAIL;
     }
     std::memcpy(buffer, g_flash_cal, length);
+    return ESP_OK;
+}
+
+esp_err_t esp_flash_erase_region(void* chip, uint32_t address, size_t length) {
+    (void)chip;
+    if (address != 0xFFF000 || length != 4096) {
+        return ESP_FAIL;
+    }
+    g_flash_cal_valid = false;
+    return ESP_OK;
+}
+
+esp_err_t esp_flash_write(void* chip, const void* buffer, uint32_t address, size_t length) {
+    (void)chip;
+    if (buffer == nullptr || address != 0xFFF000 || length != sizeof(g_flash_cal)) {
+        return ESP_FAIL;
+    }
+    std::memcpy(g_flash_cal, buffer, length);
+    g_flash_cal_valid = true;
     return ESP_OK;
 }

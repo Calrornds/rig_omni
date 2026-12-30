@@ -5,9 +5,12 @@
 #include "../main/boards/puppy/factory_store.h"
 #include "../main/boards/puppy/zero_pos_store.h"
 #include "../main/settings.h"
+#include "display.h"
 #include "esp_flash.h"
 #include "factory_host/nvs_host.h"
+#include "motor.h"
 #include "nvs_flash.h"
+#include "robot.h"
 
 #include <cstdint>
 #include <cstring>
@@ -60,29 +63,28 @@ bool BlobValid(const std::string& blob, uint32_t* data) {
     return ZeroPosBlockValid(data, kZeroPosCount);
 }
 
-FactoryZeroPosSource HostCalibrationReadOrder() {
-    uint32_t fab_data[kZeroPosCount] = {0};
-    uint32_t nvs_data[kZeroPosCount] = {0};
-    uint32_t flash_data[kZeroPosCount] = {0};
-    bool fab_valid = false;
-    bool nvs_valid = false;
-    bool flash_valid = false;
-    std::string blob;
-    if (FactoryStoreReadBlob("cal", "zero", &blob)) {
-        fab_valid = BlobValid(blob, fab_data);
+void SetMotorFeedback(const uint32_t* data) {
+    for (size_t i = 0; i < kZeroPosCount; i++) {
+        motor[i].FbPos = static_cast<short>(data[i]);
+        motor[i].ZeroPos = 0;
     }
-    if (esp_flash_read(nullptr, flash_data, kZeroPosFlashAddr, sizeof(flash_data)) == ESP_OK) {
-        flash_valid = ZeroPosBlockValid(flash_data, kZeroPosCount);
-    }
-    const bool factory_ready = FactoryStoreReady();
-    const bool migrated = FactoryStoreMigrated();
-    if (!factory_ready || !migrated) {
-        Settings settings("cal", false);
-        if (settings.GetBlob("zero", &blob)) {
-            nvs_valid = BlobValid(blob, nvs_data);
+}
+
+bool MotorsMatch(const uint32_t* data) {
+    for (size_t i = 0; i < kZeroPosCount; i++) {
+        if (static_cast<uint32_t>(motor[i].ZeroPos) != data[i]) {
+            return false;
         }
     }
-    return ChooseFactoryZeroPosSource(factory_ready, migrated, fab_valid, flash_valid, nvs_valid);
+    return true;
+}
+
+bool HostFlashMatches(const uint32_t* data) {
+    uint32_t flash_data[kZeroPosCount] = {0};
+    if (esp_flash_read(nullptr, flash_data, kZeroPosFlashAddr, sizeof(flash_data)) != ESP_OK) {
+        return false;
+    }
+    return ZeroPosBlocksEqual(flash_data, data, kZeroPosCount);
 }
 
 bool PartitionLineHas(const std::string& csv, const char* name, const char* offset,
@@ -229,6 +231,8 @@ int main() {
         const uint32_t written_cal[5] = {2300, 650, 2300, 650, 1550};
         Expect(cal.GetBlob("zero", &blob) && blob == CalBlob(written_cal),
                "a new calibration written after migration replaces nvs_fab");
+        Expect(HostNvsGetBlob("nvs", "cal", "zero") == CalBlob(written_cal),
+               "a new calibration written after migration also replaces the current nvs");
         Expect(HostNvsGetStr("nvs_fab", "websocket", "url") == "wss://new.example/ws",
                "the new url landed in nvs_fab");
         Expect(!HostNvsHas("nvs", "websocket", "url") ||
@@ -266,21 +270,23 @@ int main() {
     HostNvsPutBlob("nvs", "cal", "zero", CalBlob(nvs_cal));
     HostFlashSetCal(flash_only, kZeroPosCount);
     FactoryStoreInit();
-    Expect(HostCalibrationReadOrder() == FactoryZeroPosSource::Nvs,
+    Expect(ReadZeroPos() && MotorsMatch(nvs_cal),
            "without nvs_fab the real read order prefers nvs over flash");
     HostNvsEraseDefault();
-    Expect(HostCalibrationReadOrder() == FactoryZeroPosSource::Flash,
+    HostFlashSetCal(flash_only, kZeroPosCount);
+    Expect(ReadZeroPos() && MotorsMatch(flash_only),
            "without nvs_fab flash is used after the current nvs calibration is gone");
 
     HostNvsReset();
     SeedCurrentRobot();
     HostFlashSetCal(flash_only, kZeroPosCount);
     FactoryStoreInit();
-    Expect(HostCalibrationReadOrder() == FactoryZeroPosSource::Factory,
+    Expect(ReadZeroPos() && MotorsMatch(flash_cal),
            "with nvs_fab the real read order prefers the factory blob");
     HostNvsPutBlob("nvs_fab", "cal", "zero", "bad");
     HostNvsPutBlob("nvs", "cal", "zero", CalBlob(nvs_cal));
-    Expect(HostCalibrationReadOrder() == FactoryZeroPosSource::Flash,
+    HostFlashSetCal(flash_only, kZeroPosCount);
+    Expect(ReadZeroPos() && MotorsMatch(flash_only),
            "with nvs_fab an invalid factory blob falls through to flash, not leftover nvs");
 
     HostNvsReset();
@@ -361,6 +367,57 @@ int main() {
     Expect(!HostNvsHas("nvs_fab", "display", "theme"), "display writes stay off nvs_fab");
     Expect(HostNvsGetStr("nvs", "display", "theme") == "dark", "display writes stay on the current nvs");
 
+    HostNvsReset();
+    SeedCurrentRobot();
+    HostFlashSetCal(flash_cal, kZeroPosCount);
+    FactoryStoreInit();
+    const uint32_t recalibrated[kZeroPosCount] = {2100, 700, 2200, 800, 1600};
+    SetMotorFeedback(recalibrated);
+    Expect(WriteZeroPos(), "recalibration after migration succeeds");
+    Expect(HostNvsGetBlob("nvs_fab", "cal", "zero") == CalBlob(recalibrated),
+           "recalibration writes the new factory calibration");
+    Expect(HostNvsGetBlob("nvs", "cal", "zero") == CalBlob(recalibrated),
+           "recalibration also writes the new current nvs calibration");
+    HostNvsSetPartitionPresent(false);
+    FactoryStoreInit();
+    Expect(!FactoryStoreReady(), "nvs_fab can disappear after a recalibration");
+    Expect(ReadZeroPos() && MotorsMatch(recalibrated),
+           "after recalibration a missing nvs_fab uses the new current nvs calibration");
+    Expect(HostFlashMatches(recalibrated),
+           "the old current nvs calibration does not overwrite 0xFFF000");
+
+    HostNvsReset();
+    SeedCurrentRobot();
+    HostNvsSetStrFailOnCall(2);
+    FactoryStoreInit();
+    Expect(FactoryStoreReady() && !FactoryStoreMigrated(),
+           "a partial copy leaves migration unfinished");
+    HostNvsSetStrFailOnCall(0);
+    HostNvsPutBlob("nvs_fab", "cal", "zero", "bad");
+    HostNvsPutBlob("nvs", "cal", "zero", CalBlob(nvs_cal));
+    HostFlashSetCal(flash_only, kZeroPosCount);
+    Expect(ReadZeroPos() && MotorsMatch(nvs_cal),
+           "before migration finishes a valid nvs calibration wins over flash");
+
+    HostNvsReset();
+    HostNvsSetPartitionPresent(false);
+    HostNvsSetOpenFails(true);
+    FactoryStoreInit();
+    SetMotorFeedback(recalibrated);
+    Expect(WriteZeroPos(), "a failed nvs open still finishes calibration");
+    Expect(HostFlashMatches(recalibrated),
+           "a failed nvs save still writes the flash calibration copy");
+
+    HostNvsReset();
+    SeedCurrentRobot();
+    FactoryStoreInit();
+    const uint32_t invalid_cal[kZeroPosCount] = {2400, 600, 199, 600, 1500};
+    SetMotorFeedback(invalid_cal);
+    HostClearNotification();
+    Expect(!WriteZeroPos(), "an out-of-range calibration is rejected");
+    Expect(std::string(HostLastNotification()) == "Calibración rechazada",
+           "a rejected calibration notice is Spanish");
+
     const std::string partitions = ReadRepoFile("partitions/16m.csv");
     const std::string settings = ReadRepoFile("main/settings.cc");
     const std::string main_cc = ReadRepoFile("main/main.cc");
@@ -370,7 +427,7 @@ int main() {
     const std::string blocks = ReadRepoFile("docs/RIG-BLOCKS-ARCHIVOS.md");
     const std::string ota = ReadRepoFile("main/ota.cc");
     const std::string websocket = ReadRepoFile("main/protocols/websocket_protocol.cc");
-    const std::string robot = ReadRepoFile("main/boards/puppy/robot.cc");
+    const std::string robot = ReadRepoFile("main/boards/puppy/zero_pos_io.cc");
     const std::string factory_cc = ReadRepoFile("main/boards/puppy/factory_store.cc");
     Expect(!partitions.empty() && !settings.empty() && !main_cc.empty(),
            "factory sources are readable");
@@ -433,6 +490,12 @@ int main() {
            "calibration keeps the main nvs-then-flash order when nvs_fab is missing");
     Expect(robot.find("FactoryStoreMigrated") != std::string::npos,
            "calibration reads current nvs only before migration finishes");
+    Expect(robot.find("ReadZeroPos") != std::string::npos,
+           "the host test source owns the real calibration reader");
+    Expect(robot.find("static_assert(kZeroPosCount == MOTOR_NUM)") != std::string::npos,
+           "calibration count is tied to MOTOR_NUM");
+    Expect(robot.find("static_assert(kZeroPosFlashAddr == FLASH_ZERO_POS_ADDR)") != std::string::npos,
+           "calibration flash address is tied to FLASH_ZERO_POS_ADDR");
     Expect(factory_cc.find("#include \"robot.h\"") == std::string::npos,
            "factory store does not include robot.h");
     Expect(factory_cc.find("kZeroPosFlashAddr") != std::string::npos,

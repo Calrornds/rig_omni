@@ -201,23 +201,32 @@ void Settings::EraseKey(const std::string& key) {
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
     if (UseFactory(key)) {
         auto fab_ret = nvs_erase_key(nvs_fab_handle_, key.c_str());
-        if (fab_ret != ESP_ERR_NVS_NOT_FOUND) {
-            ESP_ERROR_CHECK(fab_ret);
+        if (fab_ret == ESP_OK) {
             fab_dirty_ = true;
+        } else if (fab_ret != ESP_ERR_NVS_NOT_FOUND) {
+            ESP_LOGW(TAG, "Failed to erase factory key %s/%s", ns_.c_str(), key.c_str());
         }
         auto ret = nvs_erase_key(nvs_handle_, key.c_str());
-        if (ret != ESP_ERR_NVS_NOT_FOUND) {
-            ESP_ERROR_CHECK(ret);
+        if (ret == ESP_OK) {
             dirty_ = true;
+        } else if (ret != ESP_ERR_NVS_NOT_FOUND) {
+            ESP_LOGW(TAG, "Failed to erase key %s/%s", ns_.c_str(), key.c_str());
         }
         return;
     }
-#endif
+    auto ret = nvs_erase_key(nvs_handle_, key.c_str());
+    if (ret == ESP_OK) {
+        dirty_ = true;
+    } else if (ret != ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGW(TAG, "Failed to erase key %s/%s", ns_.c_str(), key.c_str());
+    }
+#else
     auto ret = nvs_erase_key(nvs_handle_, key.c_str());
     if (ret != ESP_ERR_NVS_NOT_FOUND) {
         ESP_ERROR_CHECK(ret);
         dirty_ = true;
     }
+#endif
 }
 
 bool Settings::GetBlob(const std::string& key, std::string* value) {
@@ -257,6 +266,16 @@ bool Settings::SetBlob(const std::string& key, const std::string& value) {
             return false;
         }
         fab_dirty_ = true;
+        if (ns_ == "cal" && key == "zero") {
+            if (nvs_handle_ == 0) {
+                return false;
+            }
+            err = nvs_set_blob(nvs_handle_, key.c_str(), data, value.size());
+            if (err != ESP_OK) {
+                return false;
+            }
+            dirty_ = true;
+        }
         return true;
     }
 #endif
