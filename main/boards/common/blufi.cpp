@@ -65,6 +65,14 @@ void esp_blufi_btc_deinit(void);
 
 static const char* BLUFI_TAG = "BLUFI_CLASS";
 
+static esp_netif_t* EnsureStaNetif() {
+    esp_netif_t* sta_netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (sta_netif == nullptr) {
+        sta_netif = esp_netif_create_default_wifi_sta();
+    }
+    return sta_netif;
+}
+
 static wifi_mode_t GetWifiModeWithFallback(const WifiManager& wifi) {
     if (wifi.IsConfigMode()) {
         return WIFI_MODE_AP;
@@ -531,6 +539,11 @@ int Blufi::_get_softap_conn_num() {
 void Blufi::start_wifi_scan() {
     ESP_LOGI(BLUFI_TAG, "Starting dedicated WiFi scan");
 
+    if (!WifiManager::GetInstance().IsInitialized()) {
+        ESP_LOGW(BLUFI_TAG, "WiFi scan ignored until StartNetwork");
+        return;
+    }
+
     // Check if a scan is already in progress
     if (m_scan_in_progress) {
         ESP_LOGW(BLUFI_TAG, "Scan already in progress, skipping");
@@ -538,13 +551,7 @@ void Blufi::start_wifi_scan() {
     }
 
     m_scan_in_progress = true;
-    // 确保 WiFi 已初始化
-    esp_netif_t* sta_netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-    if (sta_netif == nullptr) {
-        sta_netif = esp_netif_create_default_wifi_sta();
-    }
-    // WiFi STA netif 已由 wifi_station 创建，这里无需重复创建
-    // 调用 esp_netif_create_default_wifi_sta() 会因 handlers 已注册导致 abort
+    EnsureStaNetif();
 
     // 设置为 STA 模式并启动 WiFi（如果未启动）
     esp_err_t err = esp_wifi_set_mode(WIFI_MODE_STA);
@@ -743,12 +750,7 @@ void Blufi::_handle_event(esp_blufi_cb_event_t event, esp_blufi_cb_param_t* para
             esp_wifi_stop();
             vTaskDelay(pdMS_TO_TICKS(200));
 
-            // WiFi STA netif 已由 wifi_station 创建，无需重复创建
-            // 创建 netif（如果不存在）
-            esp_netif_t* sta_netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-            if (sta_netif == nullptr) {
-                sta_netif = esp_netif_create_default_wifi_sta();
-            }
+            EnsureStaNetif();
 
             // 直接连接 WiFi（不扫描）
             ESP_LOGI(BLUFI_TAG, "Connecting WiFi directly to SSID: %s", ssid.c_str());
@@ -907,7 +909,7 @@ void Blufi::_handle_event(esp_blufi_cb_event_t event, esp_blufi_cb_param_t* para
             strncpy((char*)m_sta_config.sta.password, (char*)param->sta_passwd.passwd,
                     param->sta_passwd.passwd_len);
             m_sta_config.sta.password[param->sta_passwd.passwd_len] = '\0';
-            ESP_LOGI(BLUFI_TAG, "Recv STA PASSWORD : %s", m_sta_config.sta.password);
+            ESP_LOGI(BLUFI_TAG, "Recv STA PASSWORD");
             break;
         case ESP_BLUFI_EVENT_GET_WIFI_LIST: {
             ESP_LOGI(BLUFI_TAG, "BLUFI get wifi list request");

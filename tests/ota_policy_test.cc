@@ -61,6 +61,12 @@ int main() {
            "a different host on the Luwu domain does not erase NVS");
     Expect(!ActivationChallengeErasesNvs(""), "an empty check URL does not erase NVS");
 
+    Expect(!OtaCheckBlocksProtocol(false, true),
+           "a stored websocket url lets protocol start after an OTA failure");
+    Expect(OtaCheckBlocksProtocol(false, false),
+           "without a stored websocket url an OTA failure still blocks");
+    Expect(!OtaCheckBlocksProtocol(true, false), "a successful OTA check does not block");
+
     if (failures != 0) {
         std::cout << failures << " failed\n";
         return 1;

@@ -246,7 +246,7 @@ void McpServer::AddCommonTools() {
     AddTool("self.set_language",
         "Set the device display and voice language.\n"
         "Args:\n"
-        "  `language`: Language code - `zh-CN` (Simplified Chinese) or `en-US` (English)\n"
+        "  `language`: Language code - `zh-CN` (Simplified Chinese), `en-US` (English) or `es` (Spanish)\n"
         "Return:\n"
         "  The current language code applied.",
         PropertyList({
@@ -260,8 +260,11 @@ void McpServer::AddCommonTools() {
             } else if (lang == "zh-CN") {
                 Lang::SetLanguage(Lang::Code::zh_CN);
                 return std::string("Language set to: zh-CN");
+            } else if (lang == "es") {
+                Lang::SetLanguage(Lang::Code::es);
+                return std::string("Language set to: es");
             } else {
-                throw std::runtime_error("Unsupported language: " + lang + ". Supported: zh-CN, en-US");
+                throw std::runtime_error("Unsupported language: " + lang + ". Supported: zh-CN, en-US, es");
             }
         }
     );

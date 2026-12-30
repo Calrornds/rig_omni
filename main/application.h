@@ -158,6 +158,8 @@ private:
     bool idle_websocket_ = false;
     bool remote_call_ = false;
     std::atomic<bool> opening_idle_session_{false};
+    std::atomic<bool> ota_retry_later_{false};
+    std::atomic<bool> ota_defer_allowed_{true};
     TaskHandle_t idle_open_task_ = nullptr;
     int session_retry_seconds_ = 5;
     int session_retry_wait_ = 0;

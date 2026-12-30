@@ -389,7 +389,9 @@ void Application::HandleActivationDoneEvent() {
     display->SetChatMessage("system", "");
 
     // Release OTA object after activation is complete
+#if !CONFIG_BOARD_TYPE_PUPPY
     ota_.reset();
+#endif
     auto& board = Board::GetInstance();
     board.SetPowerSaveLevel(GetUserPowerSaveLevel());
     board.OnInitializationComplete();  // 通知板级初始化完成
@@ -415,6 +417,13 @@ void Application::ActivationTask() {
 
     // Signal completion to main loop
     xEventGroupSetBits(event_group_, MAIN_EVENT_ACTIVATION_DONE);
+
+#if CONFIG_BOARD_TYPE_PUPPY
+    if (ota_retry_later_.exchange(false) && ota_) {
+        CheckNewVersion();
+    }
+    Schedule([this]() { ota_.reset(); });
+#endif
 }
 
 void Application::CheckAssetsVersion() {
@@ -487,6 +496,17 @@ void Application::CheckNewVersion() {
 
         esp_err_t err = ota_->CheckVersion();
         if (err != ESP_OK) {
+#if CONFIG_BOARD_TYPE_PUPPY
+            Settings ws_settings("websocket", false);
+            const bool has_bridge_websocket_url =
+                !ws_settings.GetString("url").empty() || CONFIG_WEBSOCKET_URL[0] != '\0';
+            if (ota_defer_allowed_.load() && !OtaCheckBlocksProtocol(false, has_bridge_websocket_url)) {
+                ESP_LOGW(TAG, "Check new version failed, continuing with stored websocket url");
+                ota_defer_allowed_.store(false);
+                ota_retry_later_.store(true);
+                return;
+            }
+#endif
             retry_count++;
             if (retry_count >= MAX_RETRY) {
                 ESP_LOGE(TAG, "Too many retries, exit version check");
@@ -900,6 +920,7 @@ void Application::HandleWakeWordDetectedEvent() {
         return;
     }
     if (IdleOpenHoldsChannel(opening_idle_session_.load())) {
+        audio_service_.EnableWakeWordDetection(true);
         return;
     }
 
@@ -950,6 +971,7 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
         if (state == kDeviceStateConnecting) {
             SetDeviceState(kDeviceStateIdle);
         }
+        audio_service_.EnableWakeWordDetection(true);
         return;
     }
     if (state == kDeviceStateConnecting) {
@@ -1345,6 +1367,9 @@ struct IdleOpenFirmwareOps {
             self->session_stable_ticks_ = 0;
         }
         idle_open_channel = {};
+        if (self->GetDeviceState() == kDeviceStateIdle) {
+            self->audio_service_.EnableWakeWordDetection(true);
+        }
     }
 
     static void End() { vTaskDelete(NULL); }

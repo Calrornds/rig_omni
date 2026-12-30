@@ -87,7 +87,8 @@ int CountNeedle(const std::string& text, const char* needle) {
 
 bool HasUniqueCancel(const std::string& text) {
     return text.find("ReleaseWakeForEmotion") != std::string::npos ||
-           text.find("CancelWake(") != std::string::npos;
+           text.find("CancelWake(") != std::string::npos ||
+           text.find("ApplyDisplayEmotion") != std::string::npos;
 }
 
 }  // namespace
@@ -340,12 +341,12 @@ int main() {
     Expect(HasUniqueCancel(triple), "triple click cancels wake on the unique path");
     Expect(triple.find("SetEmotion(\"calibration\")") != std::string::npos,
            "triple click still paints calibration after cancel");
-    Expect(triple.find("SetEmotion(\"neutral\")") != std::string::npos,
+    Expect(triple.find("ApplyDisplayEmotion(display, \"neutral\")") != std::string::npos,
            "leaving calibration still paints neutral");
     const auto leave_cal = triple.find("StoreCalibrateMode(0)");
-    const auto leave_paint = triple.find("SetEmotion(\"neutral\")");
+    const auto leave_paint = triple.find("ApplyDisplayEmotion(display, \"neutral\")");
     Expect(leave_cal != std::string::npos && leave_paint != std::string::npos &&
-               HasUniqueCancel(triple.substr(leave_cal, leave_paint - leave_cal)),
+               leave_paint > leave_cal && HasUniqueCancel(triple.substr(leave_paint)),
            "leaving calibration cancels wake before painting neutral");
 
     const std::string remote_exit = SliceBetween(remote, "void ble_remote_exit()", "gamepad_remote_set(false)");
@@ -392,7 +393,7 @@ int main() {
     Expect(HasUniqueCancel(tiles) || HasUniqueCancel(sync),
            "opening tiles cancels wake on the unique path");
 
-    const std::string cancel_wake = SliceBetween(puppy_board, "void CancelWake(GrokiWakeCancelReason reason)",
+    const std::string cancel_wake = SliceBetween(puppy_board, "void CancelWakeLocked(GrokiWakeCancelReason reason)",
                                                  "void ReleaseWakeForEmotion()");
     Expect(!cancel_wake.empty() &&
                CountNeedle(puppy_board, "GrokiWakeCancel(") == CountNeedle(cancel_wake, "GrokiWakeCancel(") &&

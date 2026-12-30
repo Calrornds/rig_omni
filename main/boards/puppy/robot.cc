@@ -18,6 +18,8 @@
 #include "application.h"
 #include "board.h"
 #include "display.h"
+#include "display_emotion.h"
+#include "settings.h"
 
 static const char* TAG = "ROBOT";
 
@@ -76,6 +78,24 @@ void set_action_loop_flag(uint8_t flag){
     }
 }
 
+static bool ApplyZeroPosData(const uint32_t* data) {
+    for (int i = 0; i < MOTOR_NUM; i++) {
+        if (data[i] < 200 || data[i] > 2800) {
+            return false;
+        }
+    }
+    for (int i = 0; i < MOTOR_NUM; i++) {
+        motor[i].ZeroPos = data[i];
+    }
+    return true;
+}
+
+static bool SaveZeroPosNvs(const uint32_t* data) {
+    Settings settings("cal", true);
+    std::string blob(reinterpret_cast<const char*>(data), sizeof(uint32_t) * MOTOR_NUM);
+    return settings.SetBlob("zero", blob);
+}
+
 void WriteZeroPos(){
     uint32_t data[MOTOR_NUM];
     for(int i=0;i<MOTOR_NUM;i++){
@@ -83,20 +103,21 @@ void WriteZeroPos(){
         motor[i].ZeroPos = motor[i].FbPos;
         printf("write zeropos [%d]: %d\r\n", i, motor[i].FbPos);
     }
-    esp_err_t err = esp_flash_erase_region(NULL, FLASH_ZERO_POS_ADDR, 4096);
-    if (err != ESP_OK) {
-        printf("Failed to erase zero position flash region");
-        return;
-    }
-    err = esp_flash_write(NULL, data, FLASH_ZERO_POS_ADDR, sizeof(data));
-    if (err != ESP_OK) {
-        printf("Failed to write zero position to flash");
-        return;
+    if (!SaveZeroPosNvs(data)) {
+        printf("Failed to write zero position to NVS");
     }
 }
 
 bool ReadZeroPos(){
     uint32_t data[MOTOR_NUM] = {0};
+    Settings settings("cal", false);
+    std::string blob;
+    if (settings.GetBlob("zero", &blob) && blob.size() == sizeof(data)) {
+        memcpy(data, blob.data(), sizeof(data));
+        if (ApplyZeroPosData(data)) {
+            return true;
+        }
+    }
     esp_err_t err = esp_flash_read(NULL, data, FLASH_ZERO_POS_ADDR, sizeof(data));
     for(int i=0;i<MOTOR_NUM;i++){
         printf("zeropos [%d]: %ld\r\n", i, data[i]);
@@ -107,13 +128,10 @@ bool ReadZeroPos(){
         }
         return false;
     }
-    for(int i=0;i<MOTOR_NUM;i++){
-        if(data[i]<200||data[i]>2800){
-            return false;
-        }else{
-            motor[i].ZeroPos = data[i];
-        }
+    if (!ApplyZeroPosData(data)) {
+        return false;
     }
+    SaveZeroPosNvs(data);
     return true;
 }
 
@@ -229,13 +247,12 @@ void detect_triple_click() {
                         // 退出标定模式：保存零点并启用舵机
                         ESP_LOGI("ROBOT", "Triple click: Exit calibration mode");
                         WriteZeroPos();
-                        StoreCalibrateMode(0);
                         EnableAllMotor(1);
-                        // 恢复正常表情
-                        Board::GetInstance().ReleaseWakeForEmotion();
-                        if (display) {
-                            display->SetEmotion("neutral");
+                        while (gpio_get_level(GPIO_NUM_0) == 0) {
+                            vTaskDelay(pdMS_TO_TICKS(20));
                         }
+                        StoreCalibrateMode(0);
+                        ApplyDisplayEmotion(display, "neutral");
                     }
                     click_count = 0;
                     first_click_time = 0;

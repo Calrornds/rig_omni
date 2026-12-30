@@ -19,6 +19,7 @@ HEADER_TEMPLATE = """// Auto-generated runtime language config
 namespace Lang {{
 
     enum class Code : uint8_t {{ {enum_values} }};
+    inline constexpr int kLangCount = {lang_count};
 
     void Initialize();            // 从 NVS 读取语言设置
     void SetLanguage(Code lang);  // 运行时切换语言 + 写入 NVS
@@ -247,6 +248,7 @@ def generate_header(output_path):
     content = HEADER_TEMPLATE.format(
         supported_langs=', '.join(langs),
         enum_values=enum_values,
+        lang_count=len(langs),
         strings='\n'.join(strings_code),
         sounds='\n'.join(sounds_code),
     )

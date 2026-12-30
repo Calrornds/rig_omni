@@ -23,3 +23,6 @@ enum class BootProtocol {
 std::string ResolveCheckVersionUrl(const CheckVersionUrlInput& input);
 BootProtocol ChooseBootProtocol(const BootProtocolInput& input);
 bool ActivationChallengeErasesNvs(const std::string& check_version_url);
+inline bool OtaCheckBlocksProtocol(bool check_ok, bool has_bridge_websocket_url) {
+    return !check_ok && !has_bridge_websocket_url;
+}

@@ -235,6 +235,19 @@ foreach(OGG ${EN_US_OGGS})
     list(APPEND ALL_LANG_SOUNDS ${PREFIXED})
 endforeach()
 
+file(GLOB ES_OGGS ${CMAKE_CURRENT_SOURCE_DIR}/assets/locales/es/*.ogg)
+foreach(OGG ${ES_OGGS})
+    get_filename_component(FNAME ${OGG} NAME)
+    set(PREFIXED "${LANG_BUILD_DIR}/es_${FNAME}")
+    add_custom_command(
+        OUTPUT ${PREFIXED}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${OGG} ${PREFIXED}
+        DEPENDS ${OGG}
+        COMMENT "Copy es OGG: ${FNAME}"
+    )
+    list(APPEND ALL_LANG_SOUNDS ${PREFIXED})
+endforeach()
+
 file(GLOB COMMON_SOUNDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/common/*.ogg)
 
 # If target chip is ESP32, exclude specific files to avoid build errors
@@ -301,6 +314,7 @@ target_compile_definitions(${COMPONENT_LIB}
 # 运行，file(GLOB) 不能使用 CONFIGURE_DEPENDS。
 file(GLOB LANG_SOUND_DEPS
     "${PROJECT_DIR}/main/assets/locales/*/*.ogg"
+    "${PROJECT_DIR}/main/assets/locales/*/language.json"
     "${PROJECT_DIR}/main/assets/common/*.ogg"
     "${PROJECT_DIR}/main/boards/*/*.ogg"
 )

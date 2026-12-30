@@ -97,10 +97,8 @@ inline bool ParseSpeakerMessage(const char* speaker, const char* accent, Speaker
         face.background = 0x12BFA8;
     } else if (std::strcmp(speaker, "chief") == 0) {
         face.background = 0x2B72F6;
-        face.emotions = EmotionScope::Query;
     } else if (std::strcmp(speaker, "linxis-jr") == 0 || std::strcmp(speaker, "junior") == 0) {
         face.background = 0xF59B1A;
-        face.emotions = EmotionScope::Query;
     } else if (std::strcmp(speaker, "bot") == 0) {
         uint32_t color = 0;
         if (!ParseAccentColor(accent, &color)) {
@@ -108,7 +106,6 @@ inline bool ParseSpeakerMessage(const char* speaker, const char* accent, Speaker
         }
         face.background = color;
         face.foreground = 0xFFFFFF;
-        face.emotions = EmotionScope::Query;
     } else {
         return false;
     }
