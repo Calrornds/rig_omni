@@ -179,42 +179,45 @@ bool ReadZeroPos(){
     if (err == ESP_OK) {
         flash_valid = ZeroPosBlockValid(flash_data, MOTOR_NUM);
     }
-    if (!FactoryStoreMigrated()) {
+    const bool factory_ready = FactoryStoreReady();
+    const bool migrated = FactoryStoreMigrated();
+    if (!factory_ready || !migrated) {
         Settings settings("cal", false);
         if (settings.GetBlob("zero", &blob) && blob.size() == sizeof(nvs_data)) {
             memcpy(nvs_data, blob.data(), sizeof(nvs_data));
             nvs_valid = ZeroPosBlockValid(nvs_data, MOTOR_NUM);
         }
     }
-    if (fab_valid) {
-        if (!ApplyZeroPosData(fab_data)) {
+    switch (ChooseFactoryZeroPosSource(factory_ready, migrated, fab_valid, flash_valid, nvs_valid)) {
+        case FactoryZeroPosSource::Factory:
+            if (!ApplyZeroPosData(fab_data)) {
+                return false;
+            }
+            if (ZeroPosFlashNeedsRewrite(fab_valid, flash_valid,
+                                         ZeroPosBlocksEqual(fab_data, flash_data, MOTOR_NUM))) {
+                SaveZeroPosFlash(fab_data);
+            }
+            return true;
+        case FactoryZeroPosSource::Nvs:
+            if (!ApplyZeroPosData(nvs_data)) {
+                return false;
+            }
+            if (ZeroPosFlashNeedsRewrite(nvs_valid, flash_valid,
+                                         ZeroPosBlocksEqual(nvs_data, flash_data, MOTOR_NUM))) {
+                SaveZeroPosFlash(nvs_data);
+            }
+            return true;
+        case FactoryZeroPosSource::Flash:
+            if (!ApplyZeroPosData(flash_data)) {
+                return false;
+            }
+            SaveZeroPosNvs(flash_data);
+            return true;
+        case FactoryZeroPosSource::None:
+            for(int i=0;i<MOTOR_NUM;i++){
+                motor[i].ZeroPos = zero_buffer_default[i];
+            }
             return false;
-        }
-        if (ZeroPosFlashNeedsRewrite(fab_valid, flash_valid,
-                                     ZeroPosBlocksEqual(fab_data, flash_data, MOTOR_NUM))) {
-            SaveZeroPosFlash(fab_data);
-        }
-        return true;
-    }
-    if (flash_valid) {
-        if (!ApplyZeroPosData(flash_data)) {
-            return false;
-        }
-        SaveZeroPosNvs(flash_data);
-        return true;
-    }
-    if (nvs_valid) {
-        if (!ApplyZeroPosData(nvs_data)) {
-            return false;
-        }
-        if (ZeroPosFlashNeedsRewrite(nvs_valid, flash_valid,
-                                     ZeroPosBlocksEqual(nvs_data, flash_data, MOTOR_NUM))) {
-            SaveZeroPosFlash(nvs_data);
-        }
-        return true;
-    }
-    for(int i=0;i<MOTOR_NUM;i++){
-        motor[i].ZeroPos = zero_buffer_default[i];
     }
     return false;
 }

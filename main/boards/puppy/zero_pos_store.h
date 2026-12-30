@@ -5,6 +5,8 @@
 
 inline constexpr uint32_t kZeroPosMin = 200;
 inline constexpr uint32_t kZeroPosMax = 2800;
+inline constexpr size_t kZeroPosCount = 5;
+inline constexpr uint32_t kZeroPosFlashAddr = 0xFFF000;
 
 inline bool ZeroPosInRange(uint32_t value) {
     return value >= kZeroPosMin && value <= kZeroPosMax;
@@ -36,6 +38,37 @@ inline ZeroPosSource ChooseZeroPosSource(bool nvs_valid, bool flash_valid) {
         return ZeroPosSource::Flash;
     }
     return ZeroPosSource::None;
+}
+
+enum class FactoryZeroPosSource {
+    None,
+    Factory,
+    Nvs,
+    Flash,
+};
+
+inline FactoryZeroPosSource ChooseFactoryZeroPosSource(bool factory_ready, bool migrated,
+                                                       bool fab_valid, bool flash_valid,
+                                                       bool nvs_valid) {
+    if (factory_ready && fab_valid) {
+        return FactoryZeroPosSource::Factory;
+    }
+    if (!factory_ready) {
+        if (nvs_valid) {
+            return FactoryZeroPosSource::Nvs;
+        }
+        if (flash_valid) {
+            return FactoryZeroPosSource::Flash;
+        }
+        return FactoryZeroPosSource::None;
+    }
+    if (flash_valid) {
+        return FactoryZeroPosSource::Flash;
+    }
+    if (!migrated && nvs_valid) {
+        return FactoryZeroPosSource::Nvs;
+    }
+    return FactoryZeroPosSource::None;
 }
 
 inline bool ZeroPosBlocksEqual(const uint32_t* left, const uint32_t* right, size_t count) {

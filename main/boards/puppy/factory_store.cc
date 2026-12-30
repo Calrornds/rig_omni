@@ -1,6 +1,5 @@
 #include "factory_store.h"
 
-#include "robot.h"
 #include "zero_pos_store.h"
 
 #include <esp_flash.h>
@@ -113,20 +112,20 @@ bool ReadCurrentCal(uint32_t* data) {
         return false;
     }
     std::string blob;
-    const bool ok = ReadBlob(handle, "zero", &blob) && blob.size() == sizeof(uint32_t) * MOTOR_NUM;
+    const bool ok = ReadBlob(handle, "zero", &blob) && blob.size() == sizeof(uint32_t) * kZeroPosCount;
     nvs_close(handle);
     if (!ok) {
         return false;
     }
     memcpy(data, blob.data(), blob.size());
-    return ZeroPosBlockValid(data, MOTOR_NUM);
+    return ZeroPosBlockValid(data, kZeroPosCount);
 }
 
 bool ReadFlashCal(uint32_t* data) {
-    if (esp_flash_read(NULL, data, FLASH_ZERO_POS_ADDR, sizeof(uint32_t) * MOTOR_NUM) != ESP_OK) {
+    if (esp_flash_read(NULL, data, kZeroPosFlashAddr, sizeof(uint32_t) * kZeroPosCount) != ESP_OK) {
         return false;
     }
-    return ZeroPosBlockValid(data, MOTOR_NUM);
+    return ZeroPosBlockValid(data, kZeroPosCount);
 }
 
 bool FactoryHasCal() {
@@ -135,19 +134,19 @@ bool FactoryHasCal() {
         return false;
     }
     std::string blob;
-    const bool ok = ReadBlob(handle, "zero", &blob) && blob.size() == sizeof(uint32_t) * MOTOR_NUM;
+    const bool ok = ReadBlob(handle, "zero", &blob) && blob.size() == sizeof(uint32_t) * kZeroPosCount;
     nvs_close(handle);
     if (!ok) {
         return false;
     }
-    uint32_t data[MOTOR_NUM];
+    uint32_t data[kZeroPosCount];
     memcpy(data, blob.data(), blob.size());
-    return ZeroPosBlockValid(data, MOTOR_NUM);
+    return ZeroPosBlockValid(data, kZeroPosCount);
 }
 
 bool CopyCalIfNeeded(bool migrated) {
-    uint32_t nvs_data[MOTOR_NUM] = {0};
-    uint32_t flash_data[MOTOR_NUM] = {0};
+    uint32_t nvs_data[kZeroPosCount] = {0};
+    uint32_t flash_data[kZeroPosCount] = {0};
     const bool nvs_valid = ReadCurrentCal(nvs_data);
     const bool flash_valid = ReadFlashCal(flash_data);
     const bool factory_has = FactoryHasCal();
@@ -170,7 +169,7 @@ bool CopyCalIfNeeded(bool migrated) {
         ESP_LOGW(TAG, "factory copy could not open cal");
         return false;
     }
-    const bool wrote = nvs_set_blob(dst, "zero", source, sizeof(uint32_t) * MOTOR_NUM) == ESP_OK &&
+    const bool wrote = nvs_set_blob(dst, "zero", source, sizeof(uint32_t) * kZeroPosCount) == ESP_OK &&
                        nvs_commit(dst) == ESP_OK;
     nvs_close(dst);
     if (!wrote) {

@@ -224,10 +224,10 @@ bool Settings::GetBlob(const std::string& key, std::string* value) {
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
     if (UseFactory(key) && ReadNvsBlob(nvs_fab_handle_, key.c_str(), value)) {
         if (ns_ == "cal" && key == "zero") {
-            if (value->size() == sizeof(uint32_t) * 5) {
-                uint32_t data[5];
+            if (value->size() == sizeof(uint32_t) * kZeroPosCount) {
+                uint32_t data[kZeroPosCount];
                 memcpy(data, value->data(), sizeof(data));
-                if (ZeroPosBlockValid(data, 5)) {
+                if (ZeroPosBlockValid(data, kZeroPosCount)) {
                     return true;
                 }
             }
