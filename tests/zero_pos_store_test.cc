@@ -66,6 +66,8 @@ int main() {
            "a valid factory calibration wins over flash and nvs");
     Expect(ChooseFactoryZeroPosSource(true, true, false, true, true) == FactoryZeroPosSource::Flash,
            "with factory ready, flash wins when the factory blob is missing");
+    Expect(ChooseFactoryZeroPosSource(true, false, false, true, true) == FactoryZeroPosSource::Nvs,
+           "before migration, nvs wins over flash when the factory blob is missing");
     Expect(ChooseFactoryZeroPosSource(true, false, false, false, true) == FactoryZeroPosSource::Nvs,
            "before migration, nvs is used only when factory and flash are missing");
     Expect(ChooseFactoryZeroPosSource(true, true, false, false, true) == FactoryZeroPosSource::None,

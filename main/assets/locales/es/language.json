@@ -55,6 +55,7 @@
         "DOWNLOAD_ASSETS_FAILED": "Falló la descarga de recursos",
         "LOADING_ASSETS": "Cargando recursos...",
         "HELLO_MY_FRIEND": "Hola, amigo.",
-        "THINKING": "Pensando..."
+        "THINKING": "Pensando...",
+        "CALIBRATION_REJECTED": "Calibración rechazada"
     }
 }

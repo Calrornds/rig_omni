@@ -55,6 +55,7 @@
         "CONNECTION_SUCCESSFUL": "连接成功",
         "FLIGHT_MODE_OFF": "飞行模式已关闭",
         "FLIGHT_MODE_ON": "飞行模式已开启",
-        "THINKING": "思考中..."
+        "THINKING": "思考中...",
+        "CALIBRATION_REJECTED": "校准被拒绝"
     }
 }

@@ -55,6 +55,7 @@
         "DOWNLOAD_ASSETS_FAILED": "Failed to download assets",
         "LOADING_ASSETS": "Loading assets...",
         "HELLO_MY_FRIEND": "Hello, my friend!",
-        "THINKING": "Thinking..."
+        "THINKING": "Thinking...",
+        "CALIBRATION_REJECTED": "Calibration rejected"
     }
 }

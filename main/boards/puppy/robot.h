@@ -6,7 +6,7 @@
 #define PI 3.14159
 
 void InitZeroPos();
-void WriteZeroPos();
+bool WriteZeroPos();
 bool ReadZeroPos();
 void move();
 void robot_control();
