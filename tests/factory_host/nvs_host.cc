@@ -31,6 +31,9 @@ nvs_handle_t g_next = 1;
 bool g_partition_present = true;
 bool g_init_fails = false;
 int g_set_str_fail_budget = 0;
+int g_set_str_calls = 0;
+int g_set_str_fail_on_call = 0;
+bool g_commit_fails = false;
 bool g_flash_cal_valid = false;
 uint32_t g_flash_cal[5] = {};
 esp_partition_t g_fab_partition = {
@@ -82,6 +85,9 @@ void HostNvsReset() {
     g_partition_present = true;
     g_init_fails = false;
     g_set_str_fail_budget = 0;
+    g_set_str_calls = 0;
+    g_set_str_fail_on_call = 0;
+    g_commit_fails = false;
     g_flash_cal_valid = false;
 }
 
@@ -90,6 +96,10 @@ void HostNvsSetPartitionPresent(bool present) { g_partition_present = present; }
 void HostNvsSetInitFails(bool fails) { g_init_fails = fails; }
 
 void HostNvsSetStrFailBudget(int remaining_failures) { g_set_str_fail_budget = remaining_failures; }
+
+void HostNvsSetStrFailOnCall(int call_number) { g_set_str_fail_on_call = call_number; }
+
+void HostNvsSetCommitFails(bool fails) { g_commit_fails = fails; }
 
 void HostNvsEraseDefault() { g_store["nvs"].clear(); }
 
@@ -150,7 +160,13 @@ esp_err_t nvs_open_from_partition(const char* part_name, const char* name, nvs_o
 void nvs_close(nvs_handle_t handle) { g_handles.erase(handle); }
 
 esp_err_t nvs_commit(nvs_handle_t handle) {
-    return GetHandle(handle) == nullptr ? ESP_ERR_NVS_INVALID_HANDLE : ESP_OK;
+    if (GetHandle(handle) == nullptr) {
+        return ESP_ERR_NVS_INVALID_HANDLE;
+    }
+    if (g_commit_fails) {
+        return ESP_FAIL;
+    }
+    return ESP_OK;
 }
 
 esp_err_t nvs_get_str(nvs_handle_t handle, const char* key, char* out_value, size_t* length) {
@@ -179,6 +195,10 @@ esp_err_t nvs_get_str(nvs_handle_t handle, const char* key, char* out_value, siz
 esp_err_t nvs_set_str(nvs_handle_t handle, const char* key, const char* value) {
     Handle* h = GetHandle(handle);
     if (h == nullptr || h->mode != NVS_READWRITE || key == nullptr || value == nullptr) {
+        return ESP_FAIL;
+    }
+    g_set_str_calls++;
+    if (g_set_str_fail_on_call > 0 && g_set_str_calls == g_set_str_fail_on_call) {
         return ESP_FAIL;
     }
     if (g_set_str_fail_budget > 0) {

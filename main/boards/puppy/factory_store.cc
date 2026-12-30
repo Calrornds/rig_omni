@@ -1,13 +1,7 @@
 #include "factory_store.h"
 
+#include "robot.h"
 #include "zero_pos_store.h"
-
-#ifndef FLASH_ZERO_POS_ADDR
-#define FLASH_ZERO_POS_ADDR 0xFFF000
-#endif
-#ifndef MOTOR_NUM
-#define MOTOR_NUM 5
-#endif
 
 #include <esp_flash.h>
 #include <esp_log.h>
@@ -233,6 +227,23 @@ void MigrateFactoryStore() {
 
 bool FactoryStoreReady() {
     return g_factory_ready;
+}
+
+bool FactoryStoreMigrated() {
+    return g_factory_ready && MigrationDone();
+}
+
+bool FactoryStoreReadBlob(const char* ns, const char* key, std::string* value) {
+    if (!g_factory_ready || ns == nullptr || key == nullptr || value == nullptr) {
+        return false;
+    }
+    nvs_handle_t handle = 0;
+    if (!OpenPartition(kFactoryPartitionName, ns, NVS_READONLY, &handle)) {
+        return false;
+    }
+    const bool found = ReadBlob(handle, key, value);
+    nvs_close(handle);
+    return found;
 }
 
 bool FactoryStoreReadString(const char* ns, const char* key, std::string* value) {

@@ -8,7 +8,9 @@ En el primer arranque con `nvs_fab`, el firmware copia una sola vez los valores 
 
 La copia es aditiva. Los valores siguen en la `nvs` normal hasta el siguiente borrado de esa partición. Un firmware anterior, o una placa que todavía usa la tabla de particiones vieja, recupera esos valores previos desde la `nvs`.
 
-Tras un reset, `Ota::GetCheckVersionUrl` lee `wifi/ota_url` primero desde `nvs_fab`. Una respuesta OTA de un host distinto de ese `ota_url` no pisa `websocket/url` en `nvs_fab`. El handshake WebSocket no envía `cf_id` ni `cf_secret` a un host distinto del `websocket/url` guardado en `nvs_fab`.
+Tras un reset, `Ota::GetCheckVersionUrl` lee `wifi/ota_url` primero desde `nvs_fab`. Si `nvs_fab` tiene `ota_url`, solo una respuesta de ese host puede escribir `websocket/url`, `cf_id` y `cf_secret`. Si `nvs_fab` no tiene `ota_url`, esas claves solo se escriben cuando la respuesta viene del `ota_url` efectivo (`CONFIG_OTA_URL` o `wifi/ota_url` de la `nvs`) y esa URL no es el servidor de check por defecto. Una respuesta del servidor de check por defecto nunca escribe `cf_id` ni `cf_secret`. El handshake WebSocket no envía `cf_id` ni `cf_secret` a un host distinto del `websocket/url` guardado en `nvs_fab`.
+
+La calibración se lee en este orden: `cal/zero` válido en `nvs_fab`, luego un bloque válido en `0xFFF000`, y `cal/zero` de la `nvs` solo si la migración todavía no terminó. Un blob inválido en `nvs_fab` no recupera una calibración vieja de la `nvs`.
 
 ## Tabla de particiones
 
@@ -44,7 +46,7 @@ python -m esptool --chip esp32s3 write_flash 0x8000 build/partition_table/partit
 4. Graba la app en esa ranura. `ota_0` está en `0x20000`. `ota_1` está en `0x410000`.
 
 ```
-python -m esptool --chip esp32s3 write_flash 0x20000 build/rig_omni.bin
+python -m esptool --chip esp32s3 write_flash 0x20000 build/rig-puppy.bin
 ```
 
 Sustituye `0x20000` por `0x410000` si la ranura activa es `ota_1`. El nombre del binario de la app sale de `flasher_args.json`.

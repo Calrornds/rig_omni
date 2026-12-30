@@ -7,6 +7,8 @@ void HostNvsReset();
 void HostNvsSetPartitionPresent(bool present);
 void HostNvsSetInitFails(bool fails);
 void HostNvsSetStrFailBudget(int remaining_failures);
+void HostNvsSetStrFailOnCall(int call_number);
+void HostNvsSetCommitFails(bool fails);
 void HostNvsEraseDefault();
 void HostFlashSetCal(const uint32_t* data, size_t count);
 void HostFlashClearCal();

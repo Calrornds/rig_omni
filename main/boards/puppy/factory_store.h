@@ -70,12 +70,20 @@ inline FactoryCalMigrateSource ChooseFactoryCalMigrateSource(bool nvs_valid, boo
     return FactoryCalMigrateSource::None;
 }
 
-inline bool FactoryOtaMayOverwriteWebsocketUrl(bool factory_ready, bool factory_has_url,
-                                               bool check_host_matches_factory_ota) {
-    if (!factory_ready || !factory_has_url) {
+inline bool FactoryOtaMayWriteBridgeKeys(bool factory_ready, bool factory_has_ota_url,
+                                         bool check_matches_factory_ota,
+                                         bool check_matches_effective_ota,
+                                         bool response_from_default_check_server) {
+    if (!factory_ready) {
         return true;
     }
-    return check_host_matches_factory_ota;
+    if (response_from_default_check_server) {
+        return false;
+    }
+    if (factory_has_ota_url) {
+        return check_matches_factory_ota;
+    }
+    return check_matches_effective_ota;
 }
 
 inline bool FactoryMaySendAccessSecret(bool factory_ready, bool factory_has_url,
@@ -87,5 +95,7 @@ inline bool FactoryMaySendAccessSecret(bool factory_ready, bool factory_has_url,
 }
 
 bool FactoryStoreReady();
+bool FactoryStoreMigrated();
 void FactoryStoreInit();
 bool FactoryStoreReadString(const char* ns, const char* key, std::string* value);
+bool FactoryStoreReadBlob(const char* ns, const char* key, std::string* value);

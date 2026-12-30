@@ -187,21 +187,27 @@ esp_err_t Ota::CheckVersion() {
     cJSON *websocket = cJSON_GetObjectItem(root, "websocket");
     if (cJSON_IsObject(websocket)) {
         Settings settings("websocket", true);
-        bool allow_url_write = true;
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
-        std::string factory_url;
         std::string factory_ota;
-        const bool factory_has_url =
-            FactoryStoreReadString("websocket", "url", &factory_url) && !factory_url.empty();
-        FactoryStoreReadString("wifi", "ota_url", &factory_ota);
-        allow_url_write = FactoryOtaMayOverwriteWebsocketUrl(
-            FactoryStoreReady(), factory_has_url, SameTunnelHost(url, factory_ota));
+        const bool factory_has_ota =
+            FactoryStoreReadString("wifi", "ota_url", &factory_ota) && !factory_ota.empty();
+        std::string current_ota;
+        if (!factory_has_ota) {
+            Settings wifi("wifi", false);
+            current_ota = wifi.GetString("ota_url");
+        }
+        const std::string effective_ota = FirstNonEmpty(current_ota, CONFIG_OTA_URL);
+        const bool allow_bridge_write = FactoryOtaMayWriteBridgeKeys(
+            FactoryStoreReady(), factory_has_ota, SameTunnelHost(url, factory_ota),
+            SameTunnelHost(url, effective_ota), ActivationChallengeErasesNvs(url));
 #endif
         cJSON *item = NULL;
         cJSON_ArrayForEach(item, websocket) {
             if (cJSON_IsString(item)) {
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
-                if (!allow_url_write && std::strcmp(item->string, "url") == 0) {
+                if (!allow_bridge_write && (std::strcmp(item->string, "url") == 0 ||
+                                            std::strcmp(item->string, "cf_id") == 0 ||
+                                            std::strcmp(item->string, "cf_secret") == 0)) {
                     continue;
                 }
 #endif

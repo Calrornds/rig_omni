@@ -232,9 +232,14 @@ bool Settings::GetBlob(const std::string& key, std::string* value) {
                 }
             }
             value->clear();
+            if (FactoryStoreMigrated()) {
+                return false;
+            }
         } else {
             return true;
         }
+    } else if (UseFactory(key) && ns_ == "cal" && key == "zero" && FactoryStoreMigrated()) {
+        return false;
     }
 #endif
     return ReadNvsBlob(nvs_handle_, key.c_str(), value);

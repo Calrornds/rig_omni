@@ -89,10 +89,18 @@ int main() {
     Expect(FactoryNamespaceUsesFactory("wifi"), "wifi opens nvs_fab for ota_url");
     Expect(!FactoryNamespaceUsesFactory("display"), "display does not open nvs_fab");
 
-    Expect(FactoryOtaMayOverwriteWebsocketUrl(true, true, true),
-           "matching factory ota host may overwrite websocket url");
-    Expect(!FactoryOtaMayOverwriteWebsocketUrl(true, true, false),
-           "a foreign ota host may not overwrite factory websocket url");
+    Expect(FactoryOtaMayWriteBridgeKeys(true, true, true, false, false),
+           "matching factory ota host may write bridge keys");
+    Expect(!FactoryOtaMayWriteBridgeKeys(true, true, false, true, false),
+           "a foreign ota host may not write factory bridge keys");
+    Expect(FactoryOtaMayWriteBridgeKeys(true, false, false, true, false),
+           "with no factory ota_url the effective ota host may write bridge keys");
+    Expect(!FactoryOtaMayWriteBridgeKeys(true, false, false, true, true),
+           "with no factory ota_url the default check server may not write bridge keys");
+    Expect(!FactoryOtaMayWriteBridgeKeys(true, false, false, false, false),
+           "with no factory ota_url a foreign host may not write bridge keys");
+    Expect(!FactoryOtaMayWriteBridgeKeys(true, true, true, true, true),
+           "the default check server never writes cf keys");
     Expect(FactoryMaySendAccessSecret(true, true, true),
            "matching factory websocket host may send access secrets");
     Expect(!FactoryMaySendAccessSecret(true, true, false),
@@ -230,15 +238,29 @@ int main() {
 
     HostNvsReset();
     SeedCurrentRobot();
-    HostNvsSetStrFailBudget(1);
+    HostNvsSetStrFailOnCall(2);
     FactoryStoreInit();
     Expect(FactoryStoreReady(), "factory store stays ready after a partial copy failure");
     Expect(!HostNvsMigrated(), "a partial copy failure does not mark migration done");
-    HostNvsSetStrFailBudget(0);
+    Expect(HostNvsGetStr("nvs_fab", "websocket", "url") == "wss://bridge.example/ws",
+           "the first factory key can land before an intermediate copy fails");
+    Expect(!HostNvsHas("nvs_fab", "websocket", "cf_id"),
+           "an intermediate factory key stays missing after that copy fails");
+    HostNvsSetStrFailOnCall(0);
     FactoryStoreInit();
     Expect(HostNvsMigrated(), "the next boot retries migration after a partial copy failure");
-    Expect(HostNvsGetStr("nvs_fab", "websocket", "url") == "wss://bridge.example/ws",
-           "the retry copies the websocket url");
+    Expect(HostNvsGetStr("nvs_fab", "websocket", "cf_id") == "id-placeholder",
+           "the retry copies the intermediate cf_id");
+
+    HostNvsReset();
+    SeedCurrentRobot();
+    HostNvsSetCommitFails(true);
+    FactoryStoreInit();
+    Expect(FactoryStoreReady(), "factory store stays ready after a commit failure");
+    Expect(!HostNvsMigrated(), "a commit failure does not mark migration done");
+    HostNvsSetCommitFails(false);
+    FactoryStoreInit();
+    Expect(HostNvsMigrated(), "the next boot retries migration after a commit failure");
 
     HostNvsReset();
     SeedCurrentRobot();
@@ -250,9 +272,11 @@ int main() {
     {
         Settings cal("cal", false);
         std::string blob;
-        Expect(cal.GetBlob("zero", &blob) && blob == CalBlob(valid_cal),
-               "an invalid factory calibration blob falls back to current nvs");
+        Expect(!cal.GetBlob("zero", &blob),
+               "an invalid factory calibration blob does not revive current nvs");
     }
+    Expect(HostNvsHas("nvs", "cal", "zero"),
+           "the old current nvs calibration is still present after the invalid factory blob");
 
     HostNvsReset();
     SeedCurrentRobot();
@@ -288,6 +312,8 @@ int main() {
     const std::string blocks = ReadRepoFile("docs/RIG-BLOCKS-ARCHIVOS.md");
     const std::string ota = ReadRepoFile("main/ota.cc");
     const std::string websocket = ReadRepoFile("main/protocols/websocket_protocol.cc");
+    const std::string robot = ReadRepoFile("main/boards/puppy/robot.cc");
+    const std::string factory_cc = ReadRepoFile("main/boards/puppy/factory_store.cc");
     Expect(!partitions.empty() && !settings.empty() && !main_cc.empty(),
            "factory sources are readable");
     Expect(PartitionLineHas(partitions, "nvs_fab", "0x10000", "0x6000"),
@@ -323,6 +349,10 @@ int main() {
            "boot recovery does not erase nvs_fab");
     Expect(docs.find("nvs_partition_gen.py") != std::string::npos,
            "flash plan documents nvs_partition_gen.py");
+    Expect(docs.find("build/rig-puppy.bin") != std::string::npos,
+           "flash plan writes the Puppy binary rig-puppy.bin");
+    Expect(docs.find("build/rig_omni.bin") == std::string::npos,
+           "flash plan does not name the generic rig_omni binary");
     Expect(docs.find("0x8000") != std::string::npos, "flash plan writes the partition table at 0x8000");
     Expect(docs.find("otadata") != std::string::npos, "flash plan names otadata");
     Expect(docs.find("idf.py flash") != std::string::npos, "flash plan says idf.py flash writes otadata and assets");
@@ -331,10 +361,22 @@ int main() {
     Expect(blocks.find("nvs_fab") != std::string::npos, "RIG-Blocks doc names nvs_fab");
     Expect(blocks.find("Esa tabla no se cambió") == std::string::npos,
            "RIG-Blocks doc no longer says the partition table stayed unchanged");
-    Expect(ota.find("FactoryOtaMayOverwriteWebsocketUrl") != std::string::npos,
-           "OTA refuses a foreign host overwrite of factory websocket url");
+    Expect(ota.find("FactoryOtaMayWriteBridgeKeys") != std::string::npos,
+           "OTA gates factory websocket url and cf keys");
+    Expect(ota.find("allow_url_write") == std::string::npos,
+           "OTA does not keep the unused allow_url_write name");
     Expect(websocket.find("FactoryMaySendAccessSecret") != std::string::npos,
            "websocket refuses to send access secrets to a foreign host");
+    Expect(robot.find("FactoryStoreReadBlob") != std::string::npos,
+           "calibration reads factory blob before flash and current nvs");
+    Expect(robot.find("FactoryStoreMigrated") != std::string::npos,
+           "calibration reads current nvs only before migration finishes");
+    Expect(factory_cc.find("#include \"robot.h\"") != std::string::npos,
+           "factory store uses robot.h for flash address and motor count");
+    Expect(factory_cc.find("#define FLASH_ZERO_POS_ADDR") == std::string::npos,
+           "factory store does not redefine the flash calibration address");
+    Expect(factory_cc.find("#define MOTOR_NUM") == std::string::npos,
+           "factory store does not redefine the motor count");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";
