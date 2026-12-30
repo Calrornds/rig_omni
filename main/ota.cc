@@ -4,6 +4,9 @@
 #include "assets/lang_config.h"
 #include "tunnel_access.h"
 #include "ota_policy.h"
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+#include "factory_store.h"
+#endif
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -184,9 +187,24 @@ esp_err_t Ota::CheckVersion() {
     cJSON *websocket = cJSON_GetObjectItem(root, "websocket");
     if (cJSON_IsObject(websocket)) {
         Settings settings("websocket", true);
+        bool allow_url_write = true;
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+        std::string factory_url;
+        std::string factory_ota;
+        const bool factory_has_url =
+            FactoryStoreReadString("websocket", "url", &factory_url) && !factory_url.empty();
+        FactoryStoreReadString("wifi", "ota_url", &factory_ota);
+        allow_url_write = FactoryOtaMayOverwriteWebsocketUrl(
+            FactoryStoreReady(), factory_has_url, SameTunnelHost(url, factory_ota));
+#endif
         cJSON *item = NULL;
         cJSON_ArrayForEach(item, websocket) {
             if (cJSON_IsString(item)) {
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+                if (!allow_url_write && std::strcmp(item->string, "url") == 0) {
+                    continue;
+                }
+#endif
                 if (settings.GetString(item->string) != item->valuestring) {
                     settings.SetString(item->string, item->valuestring);
                 }

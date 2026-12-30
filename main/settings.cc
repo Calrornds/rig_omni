@@ -4,8 +4,11 @@
 #include <nvs.h>
 #include <nvs_flash.h>
 
+#include <cstring>
+
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
 #include "factory_store.h"
+#include "zero_pos_store.h"
 #endif
 
 #define TAG "Settings"
@@ -56,7 +59,7 @@ bool ReadNvsBlob(nvs_handle_t handle, const char* key, std::string* value) {
 Settings::Settings(const std::string& ns, bool read_write) : ns_(ns), read_write_(read_write) {
     nvs_open(ns.c_str(), read_write_ ? NVS_READWRITE : NVS_READONLY, &nvs_handle_);
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
-    if (FactoryStoreReady()) {
+    if (FactoryStoreReady() && FactoryNamespaceUsesFactory(ns.c_str())) {
         nvs_open_from_partition(kFactoryPartitionName, ns.c_str(),
                                 read_write_ ? NVS_READWRITE : NVS_READONLY, &nvs_fab_handle_);
     }
@@ -197,10 +200,15 @@ void Settings::EraseKey(const std::string& key) {
     }
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
     if (UseFactory(key)) {
-        auto ret = nvs_erase_key(nvs_fab_handle_, key.c_str());
+        auto fab_ret = nvs_erase_key(nvs_fab_handle_, key.c_str());
+        if (fab_ret != ESP_ERR_NVS_NOT_FOUND) {
+            ESP_ERROR_CHECK(fab_ret);
+            fab_dirty_ = true;
+        }
+        auto ret = nvs_erase_key(nvs_handle_, key.c_str());
         if (ret != ESP_ERR_NVS_NOT_FOUND) {
             ESP_ERROR_CHECK(ret);
-            fab_dirty_ = true;
+            dirty_ = true;
         }
         return;
     }
@@ -215,7 +223,18 @@ void Settings::EraseKey(const std::string& key) {
 bool Settings::GetBlob(const std::string& key, std::string* value) {
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
     if (UseFactory(key) && ReadNvsBlob(nvs_fab_handle_, key.c_str(), value)) {
-        return true;
+        if (ns_ == "cal" && key == "zero") {
+            if (value->size() == sizeof(uint32_t) * 5) {
+                uint32_t data[5];
+                memcpy(data, value->data(), sizeof(data));
+                if (ZeroPosBlockValid(data, 5)) {
+                    return true;
+                }
+            }
+            value->clear();
+        } else {
+            return true;
+        }
     }
 #endif
     return ReadNvsBlob(nvs_handle_, key.c_str(), value);

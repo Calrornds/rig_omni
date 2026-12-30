@@ -1,7 +1,13 @@
 #include "factory_store.h"
 
-#include "robot.h"
 #include "zero_pos_store.h"
+
+#ifndef FLASH_ZERO_POS_ADDR
+#define FLASH_ZERO_POS_ADDR 0xFFF000
+#endif
+#ifndef MOTOR_NUM
+#define MOTOR_NUM 5
+#endif
 
 #include <esp_flash.h>
 #include <esp_log.h>
@@ -77,6 +83,8 @@ bool CurrentHasString(const char* ns, const char* key) {
     return found;
 }
 
+// Copies are additive. The current nvs keep their values, so older firmware or
+// a board still on the old partition table can recover those previous values.
 bool CopyStringIfNeeded(bool migrated, const char* ns, const char* key) {
     const bool factory_has = FactoryHasString(ns, key);
     const bool current_has = CurrentHasString(ns, key);
@@ -86,17 +94,22 @@ bool CopyStringIfNeeded(bool migrated, const char* ns, const char* key) {
     nvs_handle_t src = 0;
     nvs_handle_t dst = 0;
     if (nvs_open(ns, NVS_READONLY, &src) != ESP_OK) {
+        ESP_LOGW(TAG, "factory copy could not open current %s", ns);
         return false;
     }
     std::string value;
     if (!ReadString(src, key, &value) ||
         !OpenPartition(kFactoryPartitionName, ns, NVS_READWRITE, &dst)) {
         nvs_close(src);
+        ESP_LOGW(TAG, "factory copy could not read or open %s/%s", ns, key);
         return false;
     }
     const bool wrote = nvs_set_str(dst, key, value.c_str()) == ESP_OK && nvs_commit(dst) == ESP_OK;
     nvs_close(dst);
     nvs_close(src);
+    if (!wrote) {
+        ESP_LOGW(TAG, "factory copy failed for %s/%s", ns, key);
+    }
     return wrote;
 }
 
@@ -160,11 +173,15 @@ bool CopyCalIfNeeded(bool migrated) {
     }
     nvs_handle_t dst = 0;
     if (!OpenPartition(kFactoryPartitionName, "cal", NVS_READWRITE, &dst)) {
+        ESP_LOGW(TAG, "factory copy could not open cal");
         return false;
     }
     const bool wrote = nvs_set_blob(dst, "zero", source, sizeof(uint32_t) * MOTOR_NUM) == ESP_OK &&
                        nvs_commit(dst) == ESP_OK;
     nvs_close(dst);
+    if (!wrote) {
+        ESP_LOGW(TAG, "factory copy failed for cal/zero");
+    }
     return wrote;
 }
 
@@ -182,10 +199,14 @@ bool MigrationDone() {
 bool MarkMigrationDone() {
     nvs_handle_t handle = 0;
     if (!OpenPartition(kFactoryPartitionName, kFactoryMetaNs, NVS_READWRITE, &handle)) {
+        ESP_LOGW(TAG, "factory migration mark could not open nvs_fab");
         return false;
     }
     const bool wrote = nvs_set_u8(handle, kFactoryMigratedKey, 1) == ESP_OK && nvs_commit(handle) == ESP_OK;
     nvs_close(handle);
+    if (!wrote) {
+        ESP_LOGW(TAG, "factory migration mark failed");
+    }
     return wrote;
 }
 
@@ -197,9 +218,14 @@ void MigrateFactoryStore() {
     const bool copied = CopyStringIfNeeded(migrated, "websocket", "url") &&
                         CopyStringIfNeeded(migrated, "websocket", "cf_id") &&
                         CopyStringIfNeeded(migrated, "websocket", "cf_secret") &&
+                        CopyStringIfNeeded(migrated, "wifi", "ota_url") &&
                         CopyCalIfNeeded(migrated);
-    if (copied) {
-        MarkMigrationDone();
+    if (!copied) {
+        ESP_LOGW(TAG, "factory migration incomplete, will retry on the next boot");
+        return;
+    }
+    if (!MarkMigrationDone()) {
+        ESP_LOGW(TAG, "factory migration copies landed, mark failed, will retry");
     }
 }
 
@@ -207,6 +233,19 @@ void MigrateFactoryStore() {
 
 bool FactoryStoreReady() {
     return g_factory_ready;
+}
+
+bool FactoryStoreReadString(const char* ns, const char* key, std::string* value) {
+    if (!g_factory_ready || ns == nullptr || key == nullptr || value == nullptr) {
+        return false;
+    }
+    nvs_handle_t handle = 0;
+    if (!OpenPartition(kFactoryPartitionName, ns, NVS_READONLY, &handle)) {
+        return false;
+    }
+    const bool found = ReadString(handle, key, value);
+    nvs_close(handle);
+    return found;
 }
 
 void FactoryStoreInit() {
