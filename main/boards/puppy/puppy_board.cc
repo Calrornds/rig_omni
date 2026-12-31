@@ -74,7 +74,6 @@ private:
     esp_timer_handle_t long_press_timer_ = nullptr;  // 长按检测定时器
     esp_timer_handle_t wake_timer_ = nullptr;
     bool nvs_reset_emotion_shown_ = false;  // 是否已显示 nvs_reset 表情
-    bool boot_calibration_wait_skipped_ = false;
     std::atomic<bool> wake_audio_ready_{false};
     std::atomic<bool> wake_stop_{false};
     std::atomic<bool> wake_interaction_{false};
@@ -438,7 +437,7 @@ private:
         boot_button_.OnClick([this]() {
             // 标定模式下不处理单击（三连击由 detect_triple_click 处理）
             if (BootClickIgnoredDuringCalibration(LoadCalibrateMode(),
-                                                 boot_calibration_wait_skipped_) ||
+                                                 LoadBootCalibrationWaitSkipped()) ||
                 ConsumeSuppressedBootClick()) {
                 return;
             }
@@ -484,28 +483,12 @@ private:
     }
 
     void Calibrate(int mode) {
-        short mid_pos[] = {1500, 1500, 1500, 1500, 1500};
         if(mode==1 && LoadCalibrateMode()==0){
-            //printf("Enter calibration mode\n");
-            boot_calibration_wait_skipped_ = BootCalibrationWaitSkippedAfterEnter(
-                boot_calibration_wait_skipped_);
-            StoreCalibrateMode(1);
             CancelWake(GrokiWakeCancelReason::Calibration);
-            for(int i=0;i<10;i++){
-                SetMotorAngle(mid_pos, 0);
-                vTaskDelay(pdMS_TO_TICKS(200));
-            }
-            EnableAllMotor(0);
-            ApplyDisplayEmotion(display_, "calibration");
+            EnterDogCalibration();
         }
         if(mode==0 && LoadCalibrateMode()==1){
-            if (!WriteZeroPos()) {
-                return;
-            }
-            EnableAllMotor(1);
-            StoreCalibrateMode(0);
-            boot_calibration_wait_skipped_ = false;
-            ApplyDisplayEmotion(display_, "neutral");
+            LeaveDogCalibration(false);
         }
     }
 
@@ -1351,7 +1334,7 @@ public:
                                           kBootCalibrationNoticeMs);
             }
             vTaskDelay(pdMS_TO_TICKS(kBootCalibrationNoticeHoldMs));
-            boot_calibration_wait_skipped_ = true;
+            StoreBootCalibrationWaitSkipped(true);
             return;
         }
 

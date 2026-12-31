@@ -521,8 +521,13 @@ int main() {
            "RIG-Blocks doc no longer says the partition table stayed unchanged");
     Expect(ota.find("FactoryOtaMayWriteBridgeKeys") != std::string::npos,
            "OTA gates factory websocket url and cf keys");
-    Expect(ota.find("std::strcmp(item->string, \"token\")") != std::string::npos,
+    Expect(ota.find("FactoryOtaBlocksWebsocketKey") != std::string::npos,
            "OTA applies the same host filter to websocket token");
+    Expect(FactoryOtaBlocksWebsocketKey("url") && FactoryOtaBlocksWebsocketKey("cf_id") &&
+               FactoryOtaBlocksWebsocketKey("cf_secret") && FactoryOtaBlocksWebsocketKey("token"),
+           "OTA still blocks websocket url, cf_id, cf_secret, and token");
+    Expect(!FactoryKeyIsProtected("websocket", "token"),
+           "websocket token is not a factory protected key");
     Expect(ota.find("allow_url_write") == std::string::npos,
            "OTA does not keep the unused allow_url_write name");
     Expect(websocket.find("FactoryMaySendAccessSecret") != std::string::npos,
@@ -660,6 +665,68 @@ int main() {
            "the normal 3 s BOOT erase still works outside calibration");
     Expect(!BootCalibrationWaitSkippedAfterEnter(true),
            "entering calibration again clears the wait-skipped flag");
+    Expect(!BootCalibrationWaitSkippedAfterLeave(),
+           "leaving calibration clears the wait-skipped flag");
+
+    bool wait_skipped = true;
+    int calibrate_mode_after_skip = 1;
+    wait_skipped = BootCalibrationWaitSkippedAfterLeave();
+    calibrate_mode_after_skip = 0;
+    wait_skipped = BootCalibrationWaitSkippedAfterEnter(wait_skipped);
+    calibrate_mode_after_skip = 1;
+    Expect(calibrate_mode_after_skip == 1 &&
+               BootClickIgnoredDuringCalibration(calibrate_mode_after_skip, wait_skipped),
+           "after a skipped boot wait, leaving and re-entering calibration ignores a BOOT click");
+    Expect(BootNvsEraseBlockedDuringCalibration(calibrate_mode_after_skip),
+           "NVS erase stays blocked after that re-entry");
+
+    const std::string robot_cc = ReadRepoFile("main/boards/puppy/robot.cc");
+    const std::string puppy_board_src = ReadRepoFile("main/boards/puppy/puppy_board.cc");
+    const std::string triple = SliceBetween(robot_cc, "void detect_triple_click()",
+                                            "if (level == 1 && button_pressed)");
+    const std::string tool_cal = SliceBetween(puppy_board_src, "void Calibrate(",
+                                              "void ControlLaser(");
+    Expect(triple.find("EnterDogCalibration()") != std::string::npos &&
+               triple.find("LeaveDogCalibration(true)") != std::string::npos,
+           "triple click enters and leaves through the shared calibration path");
+    Expect(tool_cal.find("EnterDogCalibration()") != std::string::npos &&
+               tool_cal.find("LeaveDogCalibration(false)") != std::string::npos,
+           "the calibrate tool enters and leaves through the shared calibration path");
+    const std::string leave_shared = SliceBetween(robot_cc, "bool LeaveDogCalibration(",
+                                                  "uint8_t LoadMotorLoad(");
+    Expect(leave_shared.find("if (!WriteZeroPos())") != std::string::npos,
+           "a failed calibration save stays in calibration mode");
+    Expect(leave_shared.find("SuppressNextBootClick()") != std::string::npos &&
+               leave_shared.find("gpio_get_level") != std::string::npos,
+           "triple click exit still suppresses the next click and waits for BOOT release");
+
+    const std::string factory_h = ReadRepoFile("main/boards/puppy/factory_store.h");
+    const std::string factory_cc_src = ReadRepoFile("main/boards/puppy/factory_store.cc");
+    const std::string settings_src = ReadRepoFile("main/settings.cc");
+    const std::string zero_io = ReadRepoFile("main/boards/puppy/zero_pos_io.cc");
+    Expect(factory_h.find("kFactoryProtectedKeys") != std::string::npos,
+           "protected factory keys come from one list");
+    Expect(factory_cc_src.find("kFactoryProtectedKeys") != std::string::npos,
+           "migration copies the protected factory key list");
+    Expect(settings_src.find("NvsReadString") != std::string::npos &&
+               factory_cc_src.find("NvsReadString") != std::string::npos,
+           "Settings and factory store share one NVS string reader");
+    Expect(settings_src.find("NvsReadBlob") != std::string::npos &&
+               factory_cc_src.find("NvsReadBlob") != std::string::npos,
+           "Settings and factory store share one NVS blob reader");
+    Expect(settings_src.find("WriteHandle") != std::string::npos,
+           "Settings writes share one factory-or-current decision");
+    Expect(zero_io.find("ReadStoredZeroPosCopies") != std::string::npos &&
+               factory_cc_src.find("CurrentNvsReadValidatedCal") != std::string::npos &&
+               factory_cc_src.find("FactoryStoreReadValidatedCal") != std::string::npos,
+           "saved calibration is read and validated in one place");
+    Expect(settings_src.find("FactoryCalibrationMayReadCurrentNvs") != std::string::npos &&
+               zero_io.find("FactoryCalibrationMayReadCurrentNvs") != std::string::npos,
+           "calibration fallback to current nvs is decided in one place");
+    Expect(!FactoryCalibrationMayReadCurrentNvs(true, true),
+           "after migration a leftover current nvs calibration is not reused");
+    Expect(FactoryCalibrationMayReadCurrentNvs(true, false),
+           "before migration current nvs calibration may still be read");
 
     HostNvsReset();
     SeedCurrentRobot();

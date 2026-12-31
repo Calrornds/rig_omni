@@ -20,6 +20,7 @@
 #include "display.h"
 #include "display_emotion.h"
 #include "boot_click_suppress.h"
+#include "boot_calibration.h"
 
 static const char* TAG = "ROBOT";
 
@@ -38,6 +39,7 @@ uint8_t actionLoop_FLAG = 0;
 float vx = 0.0;
 float vyaw = 0.0;
 int calibrate_mode = 0;
+static bool boot_calibration_wait_skipped = false;
 static BootClickSuppress g_suppress_boot_click;
 
 static uint32_t BootClickNowMs() {
@@ -62,6 +64,51 @@ int LoadCalibrateMode() {
 
 void StoreCalibrateMode(int value) {
     __atomic_store_n(&calibrate_mode, value, __ATOMIC_RELEASE);
+}
+
+bool LoadBootCalibrationWaitSkipped() {
+    return __atomic_load_n(&boot_calibration_wait_skipped, __ATOMIC_ACQUIRE);
+}
+
+void StoreBootCalibrationWaitSkipped(bool value) {
+    __atomic_store_n(&boot_calibration_wait_skipped, value, __ATOMIC_RELEASE);
+}
+
+void EnterDogCalibration() {
+    if (LoadCalibrateMode() != 0) {
+        return;
+    }
+    StoreBootCalibrationWaitSkipped(
+        BootCalibrationWaitSkippedAfterEnter(LoadBootCalibrationWaitSkipped()));
+    StoreCalibrateMode(1);
+    Board::GetInstance().ReleaseWakeForEmotion();
+    ApplyDisplayEmotion(Board::GetInstance().GetDisplay(), "calibration");
+    short mid_pos[] = {1500, 1500, 1500, 1500, 1500};
+    for (int i = 0; i < 10; i++) {
+        SetMotorAngle(mid_pos, 0);
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    EnableAllMotor(0);
+}
+
+bool LeaveDogCalibration(bool wait_boot_release) {
+    if (LoadCalibrateMode() != 1) {
+        return false;
+    }
+    if (!WriteZeroPos()) {
+        return false;
+    }
+    EnableAllMotor(1);
+    if (wait_boot_release) {
+        SuppressNextBootClick();
+        while (gpio_get_level(GPIO_NUM_0) == 0) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+    }
+    StoreCalibrateMode(0);
+    StoreBootCalibrationWaitSkipped(BootCalibrationWaitSkippedAfterLeave());
+    ApplyDisplayEmotion(Board::GetInstance().GetDisplay(), "neutral");
+    return true;
 }
 
 uint8_t LoadMotorLoad(int index) {
@@ -187,34 +234,12 @@ void detect_triple_click() {
                 click_count++;
 
                 if (click_count >= 3) {
-                    auto display = Board::GetInstance().GetDisplay();
                     if (LoadCalibrateMode() == 0) {
-                        // 进入标定模式：舵机归中并禁用
                         ESP_LOGI("ROBOT", "Triple click: Enter calibration mode");
-                        StoreCalibrateMode(1);
-                        Board::GetInstance().ReleaseWakeForEmotion();
-                        // 显示标定模式表情
-                        if (display) {
-                            display->SetEmotion("calibration");
-                        }
-                        short mid_pos[] = {1500, 1500, 1500, 1500, 1500};
-                        for (int i = 0; i < 10; i++) {
-                            SetMotorAngle(mid_pos, 0);
-                            vTaskDelay(pdMS_TO_TICKS(200));
-                        }
-                        EnableAllMotor(0);
+                        EnterDogCalibration();
                     } else {
-                        // 退出标定模式：保存零点并启用舵机
                         ESP_LOGI("ROBOT", "Triple click: Exit calibration mode");
-                        if (WriteZeroPos()) {
-                            EnableAllMotor(1);
-                            SuppressNextBootClick();
-                            while (gpio_get_level(GPIO_NUM_0) == 0) {
-                                vTaskDelay(pdMS_TO_TICKS(20));
-                            }
-                            StoreCalibrateMode(0);
-                            ApplyDisplayEmotion(display, "neutral");
-                        }
+                        LeaveDogCalibration(true);
                     }
                     click_count = 0;
                     first_click_time = 0;

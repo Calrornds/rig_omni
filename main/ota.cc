@@ -205,10 +205,7 @@ esp_err_t Ota::CheckVersion() {
         cJSON_ArrayForEach(item, websocket) {
             if (cJSON_IsString(item)) {
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
-                if (!allow_bridge_write && (std::strcmp(item->string, "url") == 0 ||
-                                            std::strcmp(item->string, "cf_id") == 0 ||
-                                            std::strcmp(item->string, "cf_secret") == 0 ||
-                                            std::strcmp(item->string, "token") == 0)) {
+                if (!allow_bridge_write && FactoryOtaBlocksWebsocketKey(item->string)) {
                     continue;
                 }
 #endif

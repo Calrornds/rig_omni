@@ -335,18 +335,27 @@ int main() {
            "application.cc and wifi_board.cc still paint through ApplyDisplayEmotion");
 
     const std::string triple = SliceBetween(robot, "void detect_triple_click()", "if (level == 1 && button_pressed)");
+    const std::string enter_cal = SliceBetween(robot, "void EnterDogCalibration()",
+                                               "bool LeaveDogCalibration(");
+    const std::string leave_cal_fn = SliceBetween(robot, "bool LeaveDogCalibration(",
+                                                  "uint8_t LoadMotorLoad(");
     Expect(!triple.empty(), "triple click calibration path is present");
+    Expect(triple.find("EnterDogCalibration()") != std::string::npos &&
+               triple.find("LeaveDogCalibration(true)") != std::string::npos,
+           "triple click uses the shared calibration path");
     Expect(triple.find("GrokiWakeCancel(") == std::string::npos,
            "triple click does not cancel wake outside the unique path");
-    Expect(HasUniqueCancel(triple), "triple click cancels wake on the unique path");
-    Expect(triple.find("SetEmotion(\"calibration\")") != std::string::npos,
+    Expect(HasUniqueCancel(enter_cal), "triple click cancels wake on the unique path");
+    Expect(enter_cal.find("ApplyDisplayEmotion") != std::string::npos &&
+               enter_cal.find("\"calibration\"") != std::string::npos,
            "triple click still paints calibration after cancel");
-    Expect(triple.find("ApplyDisplayEmotion(display, \"neutral\")") != std::string::npos,
+    Expect(leave_cal_fn.find("ApplyDisplayEmotion") != std::string::npos &&
+               leave_cal_fn.find("\"neutral\"") != std::string::npos,
            "leaving calibration still paints neutral");
-    const auto leave_cal = triple.find("StoreCalibrateMode(0)");
-    const auto leave_paint = triple.find("ApplyDisplayEmotion(display, \"neutral\")");
+    const auto leave_cal = leave_cal_fn.find("StoreCalibrateMode(0)");
+    const auto leave_paint = leave_cal_fn.find("ApplyDisplayEmotion");
     Expect(leave_cal != std::string::npos && leave_paint != std::string::npos &&
-               leave_paint > leave_cal && HasUniqueCancel(triple.substr(leave_paint)),
+               leave_paint > leave_cal && HasUniqueCancel(leave_cal_fn.substr(leave_paint)),
            "leaving calibration cancels wake before painting neutral");
 
     const std::string remote_exit = SliceBetween(remote, "void ble_remote_exit()", "gamepad_remote_set(false)");

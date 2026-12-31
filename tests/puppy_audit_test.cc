@@ -158,8 +158,12 @@ int main() {
 
     const std::string leave_triple = SliceBetween(robot_cc, "Triple click: Exit calibration mode",
                                                   "click_count = 0");
+    const std::string leave_shared = SliceBetween(robot_cc, "bool LeaveDogCalibration(",
+                                                  "uint8_t LoadMotorLoad(");
     Expect(!leave_triple.empty(), "triple click exit path is present");
-    Expect(leave_triple.find("gpio_get_level") != std::string::npos,
+    Expect(leave_triple.find("LeaveDogCalibration(true)") != std::string::npos,
+           "triple click exit uses the shared calibration path");
+    Expect(leave_shared.find("gpio_get_level") != std::string::npos,
            "leaving calibration waits for the button release");
     Expect(robot_cc.find("ApplyDisplayEmotion") != std::string::npos,
            "robot paints through the unique wake path");
@@ -174,7 +178,8 @@ int main() {
 
     const std::string set_cal = SliceBetween(puppy_board, "void Calibrate(",
                                              "void ControlLaser(");
-    Expect(set_cal.find("ApplyDisplayEmotion") != std::string::npos,
+    Expect(set_cal.find("EnterDogCalibration()") != std::string::npos &&
+               robot_cc.find("ApplyDisplayEmotion") != std::string::npos,
            "Calibrate paints through the unique wake path");
 
     const std::string release = SliceBetween(puppy_board, "void ReleaseWakeForEmotion()",
@@ -217,7 +222,7 @@ int main() {
            "an out-of-range calibration shows a notice");
     Expect(es_json.find("Calibración rechazada") != std::string::npos,
            "the calibration reject notice is Spanish");
-    Expect(robot_cc.find("if (WriteZeroPos())") != std::string::npos,
+    Expect(robot_cc.find("if (!WriteZeroPos())") != std::string::npos,
            "a rejected calibration stays in calibration mode");
     Expect(robot.find("DropStaleZeroPosNvs") != std::string::npos,
            "a failed NVS save drops the old calibration");
