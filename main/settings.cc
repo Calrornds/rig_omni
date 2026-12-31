@@ -69,14 +69,24 @@ Settings::Settings(const std::string& ns, bool read_write) : ns_(ns), read_write
 Settings::~Settings() {
     if (nvs_handle_ != 0) {
         if (read_write_ && dirty_) {
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+            esp_err_t err = nvs_commit(nvs_handle_);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "nvs_commit failed: %d", static_cast<int>(err));
+            }
+#else
             ESP_ERROR_CHECK(nvs_commit(nvs_handle_));
+#endif
         }
         nvs_close(nvs_handle_);
     }
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
     if (nvs_fab_handle_ != 0) {
         if (read_write_ && fab_dirty_) {
-            ESP_ERROR_CHECK(nvs_commit(nvs_fab_handle_));
+            esp_err_t err = nvs_commit(nvs_fab_handle_);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "nvs_commit failed: %d", static_cast<int>(err));
+            }
         }
         nvs_close(nvs_fab_handle_);
     }
@@ -112,13 +122,24 @@ void Settings::SetString(const std::string& key, const std::string& value) {
     }
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
     if (UseFactory(key)) {
-        ESP_ERROR_CHECK(nvs_set_str(nvs_fab_handle_, key.c_str(), value.c_str()));
+        esp_err_t err = nvs_set_str(nvs_fab_handle_, key.c_str(), value.c_str());
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "nvs_set_str failed: %d", static_cast<int>(err));
+            return;
+        }
         fab_dirty_ = true;
         return;
     }
-#endif
+    esp_err_t err = nvs_set_str(nvs_handle_, key.c_str(), value.c_str());
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_set_str failed: %d", static_cast<int>(err));
+        return;
+    }
+    dirty_ = true;
+#else
     ESP_ERROR_CHECK(nvs_set_str(nvs_handle_, key.c_str(), value.c_str()));
     dirty_ = true;
+#endif
 }
 
 int32_t Settings::GetInt(const std::string& key, int32_t default_value) {
@@ -148,13 +169,24 @@ void Settings::SetInt(const std::string& key, int32_t value) {
     }
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
     if (UseFactory(key)) {
-        ESP_ERROR_CHECK(nvs_set_i32(nvs_fab_handle_, key.c_str(), value));
+        esp_err_t err = nvs_set_i32(nvs_fab_handle_, key.c_str(), value);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "nvs_set_i32 failed: %d", static_cast<int>(err));
+            return;
+        }
         fab_dirty_ = true;
         return;
     }
-#endif
+    esp_err_t err = nvs_set_i32(nvs_handle_, key.c_str(), value);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_set_i32 failed: %d", static_cast<int>(err));
+        return;
+    }
+    dirty_ = true;
+#else
     ESP_ERROR_CHECK(nvs_set_i32(nvs_handle_, key.c_str(), value));
     dirty_ = true;
+#endif
 }
 
 bool Settings::GetBool(const std::string& key, bool default_value) {
@@ -184,13 +216,24 @@ void Settings::SetBool(const std::string& key, bool value) {
     }
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
     if (UseFactory(key)) {
-        ESP_ERROR_CHECK(nvs_set_u8(nvs_fab_handle_, key.c_str(), value ? 1 : 0));
+        esp_err_t err = nvs_set_u8(nvs_fab_handle_, key.c_str(), value ? 1 : 0);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "nvs_set_u8 failed: %d", static_cast<int>(err));
+            return;
+        }
         fab_dirty_ = true;
         return;
     }
-#endif
+    esp_err_t err = nvs_set_u8(nvs_handle_, key.c_str(), value ? 1 : 0);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_set_u8 failed: %d", static_cast<int>(err));
+        return;
+    }
+    dirty_ = true;
+#else
     ESP_ERROR_CHECK(nvs_set_u8(nvs_handle_, key.c_str(), value ? 1 : 0));
     dirty_ = true;
+#endif
 }
 
 void Settings::EraseKey(const std::string& key) {

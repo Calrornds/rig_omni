@@ -30,6 +30,8 @@
 
 #include "esp_lcd_gc9a01.h"
 #include "robot.h"
+#include "boot_calibration.h"
+#include "zero_pos_store.h"
 #include "robot_action.h"
 #include "imu.h"
 #include "dog_move.h"
@@ -72,6 +74,7 @@ private:
     esp_timer_handle_t long_press_timer_ = nullptr;  // 长按检测定时器
     esp_timer_handle_t wake_timer_ = nullptr;
     bool nvs_reset_emotion_shown_ = false;  // 是否已显示 nvs_reset 表情
+    bool boot_calibration_wait_skipped_ = false;
     std::atomic<bool> wake_audio_ready_{false};
     std::atomic<bool> wake_stop_{false};
     std::atomic<bool> wake_interaction_{false};
@@ -370,7 +373,7 @@ private:
         boot_button_.OnPressDown([this]() {
             ClearSuppressedBootClickOnPress();
             // 标定模式下不处理长按
-            if (calibrate_mode == 1) {
+            if (BootNvsEraseBlockedDuringCalibration(LoadCalibrateMode())) {
                 return;
             }
             if (GrokiWakeActive()) {
@@ -393,6 +396,12 @@ private:
                 ESP_LOGI(TAG, "Button released, press duration: %lld ms", (long long)press_duration);
                 
                 if (press_duration >= kLongPressResetMs) {
+                    if (BootNvsEraseBlockedDuringCalibration(LoadCalibrateMode())) {
+                        ESP_LOGW(TAG, "Long press ignored while calibration mode is on");
+                        button_press_start_time_ = 0;
+                        nvs_reset_emotion_shown_ = false;
+                        return;
+                    }
                     ESP_LOGW(TAG, "Long press detected (>3s), resetting NVS...");
                     // 播放提示音（如果可用）
                     auto& app = Application::GetInstance();
@@ -428,7 +437,9 @@ private:
         // 保持原有的单击功能
         boot_button_.OnClick([this]() {
             // 标定模式下不处理单击（三连击由 detect_triple_click 处理）
-            if (calibrate_mode == 1 || ConsumeSuppressedBootClick()) {
+            if (BootClickIgnoredDuringCalibration(LoadCalibrateMode(),
+                                                 boot_calibration_wait_skipped_) ||
+                ConsumeSuppressedBootClick()) {
                 return;
             }
             if (RigSafetyBootClick(rig_script_running()) == RigBootClick::EmergencyStop) {
@@ -476,6 +487,8 @@ private:
         short mid_pos[] = {1500, 1500, 1500, 1500, 1500};
         if(mode==1 && LoadCalibrateMode()==0){
             //printf("Enter calibration mode\n");
+            boot_calibration_wait_skipped_ = BootCalibrationWaitSkippedAfterEnter(
+                boot_calibration_wait_skipped_);
             StoreCalibrateMode(1);
             CancelWake(GrokiWakeCancelReason::Calibration);
             for(int i=0;i<10;i++){
@@ -491,6 +504,7 @@ private:
             }
             EnableAllMotor(1);
             StoreCalibrateMode(0);
+            boot_calibration_wait_skipped_ = false;
             ApplyDisplayEmotion(display_, "neutral");
         }
     }
@@ -546,7 +560,11 @@ private:
             }), [this](const PropertyList& properties) -> ReturnValue {
                 int mode = properties["mode"].value<int>();
                 ESP_LOGI(TAG, "Calibrate called with mode=%d", mode);
+                const bool leaving = mode == 0 && LoadCalibrateMode() == 1;
                 Calibrate(mode);
+                if (CalibrationExitRejected(leaving, LoadCalibrateMode())) {
+                    throw std::runtime_error(Lang::Strings::CALIBRATION_REJECTED());
+                }
                 return true;
             });
 
@@ -1306,6 +1324,34 @@ public:
         // 检查是否需要标定
         if (LoadCalibrateMode() != 1) {
             ESP_LOGI(TAG, "Device already calibrated, skipping calibration");
+            return;
+        }
+
+        short fb[MOTOR_NUM];
+        const int reply_wait_ms = BootServoReplyWaitMs(MOTOR_RX_TASK_INTERVAL_MS);
+        BootCalibrationReadAll(
+            fb, MOTOR_NUM, kBootServoReadAttempts, reply_wait_ms,
+            [](size_t i) {
+                motor[i].FbPos = kServoFeedbackUnknown;
+                ReadMotorState(static_cast<uint8_t>(i + 1));
+            },
+            [](size_t i) { return motor[i].FbPos; },
+            [](int wait_ms) { vTaskDelay(pdMS_TO_TICKS(wait_ms)); });
+        const BootCalibrationBootAction boot_action =
+            BootCalibrationChooseAction(fb, MOTOR_NUM);
+        if (boot_action != BootCalibrationBootAction::WaitForUser) {
+            if (boot_action == BootCalibrationBootAction::SkipOutOfRange) {
+                ESP_LOGW(TAG, "A servo is outside %u to %u, skipping calibration wait",
+                         static_cast<unsigned>(kZeroPosMin), static_cast<unsigned>(kZeroPosMax));
+            } else {
+                ESP_LOGW(TAG, "Servo feedback stayed inconclusive, skipping calibration wait");
+            }
+            if (display != nullptr) {
+                display->ShowNotification(Lang::Strings::CALIBRATION_REJECTED(),
+                                          kBootCalibrationNoticeMs);
+            }
+            vTaskDelay(pdMS_TO_TICKS(kBootCalibrationNoticeHoldMs));
+            boot_calibration_wait_skipped_ = true;
             return;
         }
 

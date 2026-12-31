@@ -2,6 +2,7 @@
 #define CONFIG_BOARD_TYPE_PUPPY 1
 #endif
 
+#include "../main/boards/puppy/boot_calibration.h"
 #include "../main/boards/puppy/factory_store.h"
 #include "../main/boards/puppy/zero_pos_store.h"
 #include "../main/settings.h"
@@ -85,6 +86,18 @@ bool HostFlashMatches(const uint32_t* data) {
         return false;
     }
     return ZeroPosBlocksEqual(flash_data, data, kZeroPosCount);
+}
+
+std::string SliceBetween(const std::string& text, const char* start, const char* end) {
+    auto from = text.find(start);
+    if (from == std::string::npos) {
+        return {};
+    }
+    auto to = text.find(end, from);
+    if (to == std::string::npos) {
+        return text.substr(from);
+    }
+    return text.substr(from, to - from);
 }
 
 bool PartitionLineHas(const std::string& csv, const char* name, const char* offset,
@@ -401,12 +414,42 @@ int main() {
 
     HostNvsReset();
     HostNvsSetPartitionPresent(false);
+    HostNvsPutBlob("nvs", "cal", "zero", CalBlob(nvs_cal));
     HostNvsSetOpenFails(true);
     FactoryStoreInit();
     SetMotorFeedback(recalibrated);
-    Expect(WriteZeroPos(), "a failed nvs open still finishes calibration");
+    Expect(!WriteZeroPos(), "a failed nvs open does not report calibration success");
     Expect(HostFlashMatches(recalibrated),
            "a failed nvs save still writes the flash calibration copy");
+    HostNvsSetOpenFails(false);
+    Expect(ReadZeroPos() && MotorsMatch(nvs_cal),
+           "after a failed nvs open the old calibration still wins on the next boot");
+
+    HostNvsReset();
+    SeedCurrentRobot();
+    FactoryStoreInit();
+    HostNvsSetWriteFails(true);
+    SetMotorFeedback(recalibrated);
+    const bool nvs_fail_saved = WriteZeroPos();
+    HostNvsSetWriteFails(false);
+    Expect(nvs_fail_saved, "a failed nvs write still finishes when flash saves");
+    Expect(ReadZeroPos() && MotorsMatch(recalibrated),
+           "after a failed nvs write the new flash calibration wins on the next boot");
+    Expect(HostFlashMatches(recalibrated),
+           "a failed nvs write still stores the new flash calibration");
+
+    HostNvsReset();
+    HostNvsSetPartitionPresent(false);
+    HostNvsSetOpenFails(true);
+    HostFlashSetCal(flash_cal, kZeroPosCount);
+    FactoryStoreInit();
+    SetMotorFeedback(recalibrated);
+    HostFlashSetWriteFails(true);
+    Expect(!WriteZeroPos(), "calibration fails when nvs and flash both fail");
+    Expect(HostFlashMatches(flash_cal),
+           "a failed save leaves the old flash calibration in place");
+    HostFlashSetWriteFails(false);
+    HostNvsSetOpenFails(false);
 
     HostNvsReset();
     SeedCurrentRobot();
@@ -506,6 +549,148 @@ int main() {
            "Settings validates calibration with the shared motor count");
     Expect(settings.find("uint32_t data[5]") == std::string::npos,
            "Settings does not hardcode the motor count");
+
+    const std::string destructor = SliceBetween(settings, "Settings::~Settings()",
+                                                "bool Settings::UseFactory(");
+    Expect(!destructor.empty(), "Settings destructor is present");
+    Expect(destructor.find("ESP_LOGE") != std::string::npos,
+           "a failed destructor commit is logged");
+    const std::string puppy_destructor = SliceBetween(destructor, "#if defined(CONFIG_BOARD_TYPE_PUPPY)",
+                                                      "#else");
+    Expect(!puppy_destructor.empty() &&
+               puppy_destructor.find("ESP_ERROR_CHECK(nvs_commit") == std::string::npos,
+           "Puppy destructor commit does not abort");
+    const std::string other_destructor = SliceBetween(destructor, "#else", "#endif");
+    Expect(other_destructor.find("ESP_ERROR_CHECK(nvs_commit(nvs_handle_))") != std::string::npos,
+           "non-Puppy destructor commit still uses ESP_ERROR_CHECK");
+
+    HostNvsReset();
+    SeedCurrentRobot();
+    FactoryStoreInit();
+    int calibrate_mode = 1;
+    const bool leaving_reject = true;
+    SetMotorFeedback(invalid_cal);
+    if (!WriteZeroPos()) {
+        calibrate_mode = 1;
+    } else {
+        calibrate_mode = 0;
+    }
+    Expect(CalibrationExitRejected(leaving_reject, calibrate_mode),
+           "a rejected calibration answers an error");
+
+    calibrate_mode = 1;
+    SetMotorFeedback(recalibrated);
+    if (!WriteZeroPos()) {
+        calibrate_mode = 1;
+    } else {
+        calibrate_mode = 0;
+    }
+    Expect(!CalibrationExitRejected(true, calibrate_mode),
+           "a saved calibration still answers true");
+
+    Expect(BootServoReplyWaitMs(20) > 20,
+           "the boot servo reply window is longer than the rx cycle");
+    Expect(BootServoReplyWaitMs(20) == 60,
+           "the boot servo reply window is three rx cycles");
+
+    short timed_fb[kZeroPosCount] = {};
+    int last_wait_ms = 0;
+    const short live_fb[kZeroPosCount] = {1500, 1500, 1500, 1500, 1500};
+    BootCalibrationReadAll(
+        timed_fb, kZeroPosCount, kBootServoReadAttempts, BootServoReplyWaitMs(20),
+        [&](size_t) {},
+        [&](size_t i) -> short {
+            return last_wait_ms > 20 ? live_fb[i] : kServoFeedbackUnknown;
+        },
+        [&](int wait_ms) { last_wait_ms = wait_ms; });
+    Expect(BootCalibrationChooseAction(timed_fb, kZeroPosCount) ==
+               BootCalibrationBootAction::WaitForUser,
+           "a reply that arrives after one rx cycle still counts as known");
+
+    short short_window_fb[kZeroPosCount] = {};
+    last_wait_ms = 0;
+    BootCalibrationReadAll(
+        short_window_fb, kZeroPosCount, kBootServoReadAttempts, 20,
+        [&](size_t) {},
+        [&](size_t i) -> short {
+            return last_wait_ms > 20 ? live_fb[i] : kServoFeedbackUnknown;
+        },
+        [&](int wait_ms) { last_wait_ms = wait_ms; });
+    Expect(BootCalibrationChooseAction(short_window_fb, kZeroPosCount) ==
+               BootCalibrationBootAction::SkipInconclusive,
+           "a 20 ms reply window misses a good servo answer");
+
+    const short unknown_fb[kZeroPosCount] = {
+        kServoFeedbackUnknown, kServoFeedbackUnknown, kServoFeedbackUnknown,
+        kServoFeedbackUnknown, kServoFeedbackUnknown};
+    Expect(BootCalibrationReadsNeedRetry(unknown_fb, kZeroPosCount),
+           "an inconclusive servo read retries before the fallback");
+    Expect(BootCalibrationChooseAction(unknown_fb, kZeroPosCount) ==
+               BootCalibrationBootAction::SkipInconclusive,
+           "after the last inconclusive try boot continues instead of hanging");
+    const short mixed_fb[kZeroPosCount] = {1500, 1500, kServoFeedbackUnknown, 1500, 1500};
+    Expect(BootCalibrationReadsNeedRetry(mixed_fb, kZeroPosCount),
+           "one missing servo reply retries before the fallback");
+    Expect(BootCalibrationChooseAction(mixed_fb, kZeroPosCount) ==
+               BootCalibrationBootAction::SkipInconclusive,
+           "one missing servo reply cannot hang boot after the last try");
+    const short mixed_out_fb[kZeroPosCount] = {1500, 199, kServoFeedbackUnknown, 1500, 1500};
+    Expect(!BootCalibrationReadsNeedRetry(mixed_out_fb, kZeroPosCount),
+           "one out-of-range servo does not wait on a silent servo");
+    Expect(BootCalibrationChooseAction(mixed_out_fb, kZeroPosCount) ==
+               BootCalibrationBootAction::SkipOutOfRange,
+           "one out-of-range servo plus one silent servo skips the wait");
+    const short in_range_fb[kZeroPosCount] = {1500, 1500, 1500, 1500, 1500};
+    Expect(BootCalibrationChooseAction(in_range_fb, kZeroPosCount) ==
+               BootCalibrationBootAction::WaitForUser,
+           "in-range uncalibrated boot still waits for calibration");
+    const short out_fb[kZeroPosCount] = {1500, 1500, 199, 1500, 1500};
+    Expect(BootCalibrationChooseAction(out_fb, kZeroPosCount) ==
+               BootCalibrationBootAction::SkipOutOfRange,
+           "an out-of-range servo skips the boot calibration wait");
+    Expect(kBootCalibrationNoticeHoldMs >= 5000,
+           "the skip warning stays up long enough to read");
+    Expect(BootClickIgnoredDuringCalibration(1, false),
+           "BOOT stays quiet while calibration wait is active");
+    Expect(!BootClickIgnoredDuringCalibration(1, true),
+           "BOOT stays responsive after the calibration wait is skipped");
+    Expect(BootNvsEraseBlockedDuringCalibration(1),
+           "a 3 s BOOT press cannot erase NVS while calibration mode is on");
+    Expect(!BootNvsEraseBlockedDuringCalibration(0),
+           "the normal 3 s BOOT erase still works outside calibration");
+    Expect(!BootCalibrationWaitSkippedAfterEnter(true),
+           "entering calibration again clears the wait-skipped flag");
+
+    HostNvsReset();
+    SeedCurrentRobot();
+    FactoryStoreInit();
+    HostNvsSetCommitFails(true);
+    {
+        Settings display("display", true);
+        display.SetString("theme", "dark");
+    }
+    {
+        Settings cal("cal", true);
+        const uint32_t zeros[kZeroPosCount] = {2400, 600, 2400, 600, 1500};
+        Expect(cal.SetBlob("zero", CalBlob(zeros)), "factory calibration write still accepts the blob");
+    }
+    HostNvsSetCommitFails(false);
+    Expect(true, "a failed nvs_commit in the Settings destructor does not abort");
+
+    HostNvsReset();
+    SeedCurrentRobot();
+    FactoryStoreInit();
+    HostNvsSetWriteFails(true);
+    {
+        Settings display("display", true);
+        display.SetString("theme", "dark");
+        display.SetInt("brightness", 40);
+        display.SetBool("sleep_mode", true);
+    }
+    HostNvsSetWriteFails(false);
+    Expect(!HostNvsHas("nvs", "display", "theme"),
+           "a failed Puppy SetString does not store the value");
+    Expect(true, "a failed Puppy SetString, SetInt, or SetBool does not abort");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";
