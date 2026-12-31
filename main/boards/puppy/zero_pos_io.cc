@@ -80,10 +80,11 @@ bool WriteZeroPos(){
     if (ZeroPosShouldDropStaleNvs(nvs_saved)) {
         DropStaleZeroPosNvs();
     }
-    if (!SaveZeroPosFlash(data)) {
+    const bool flash_saved = SaveZeroPosFlash(data);
+    if (!flash_saved) {
         printf("Failed to write zero position to flash");
     }
-    return true;
+    return nvs_saved || flash_saved;
 }
 
 bool ReadZeroPos(){

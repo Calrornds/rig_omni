@@ -35,6 +35,8 @@ int g_set_str_calls = 0;
 int g_set_str_fail_on_call = 0;
 bool g_commit_fails = false;
 bool g_open_fails = false;
+bool g_write_fails = false;
+bool g_flash_write_fails = false;
 bool g_flash_cal_valid = false;
 uint32_t g_flash_cal[5] = {};
 esp_partition_t g_fab_partition = {
@@ -93,6 +95,8 @@ void HostNvsReset() {
     g_set_str_fail_on_call = 0;
     g_commit_fails = false;
     g_open_fails = false;
+    g_write_fails = false;
+    g_flash_write_fails = false;
     g_flash_cal_valid = false;
 }
 
@@ -107,6 +111,10 @@ void HostNvsSetStrFailOnCall(int call_number) { g_set_str_fail_on_call = call_nu
 void HostNvsSetCommitFails(bool fails) { g_commit_fails = fails; }
 
 void HostNvsSetOpenFails(bool fails) { g_open_fails = fails; }
+
+void HostNvsSetWriteFails(bool fails) { g_write_fails = fails; }
+
+void HostFlashSetWriteFails(bool fails) { g_flash_write_fails = fails; }
 
 void HostNvsEraseDefault() { g_store["nvs"].clear(); }
 
@@ -205,6 +213,9 @@ esp_err_t nvs_set_str(nvs_handle_t handle, const char* key, const char* value) {
         return ESP_FAIL;
     }
     g_set_str_calls++;
+    if (g_write_fails) {
+        return ESP_FAIL;
+    }
     if (g_set_str_fail_on_call > 0 && g_set_str_calls == g_set_str_fail_on_call) {
         return ESP_FAIL;
     }
@@ -245,6 +256,9 @@ esp_err_t nvs_set_blob(nvs_handle_t handle, const char* key, const void* value, 
     if (h == nullptr || h->mode != NVS_READWRITE || key == nullptr) {
         return ESP_FAIL;
     }
+    if (g_write_fails) {
+        return ESP_FAIL;
+    }
     std::string bytes;
     if (value != nullptr && length > 0) {
         bytes.assign(static_cast<const char*>(value), length);
@@ -279,16 +293,28 @@ esp_err_t nvs_erase_all(nvs_handle_t handle) {
 }
 
 esp_err_t nvs_get_i32(nvs_handle_t handle, const char* key, int32_t* out_value) {
-    (void)handle;
-    (void)key;
-    (void)out_value;
-    return ESP_ERR_NVS_NOT_FOUND;
+    Handle* h = GetHandle(handle);
+    if (h == nullptr || key == nullptr || out_value == nullptr) {
+        return ESP_FAIL;
+    }
+    Value* value = Find(h->partition, h->ns, key);
+    if (value == nullptr || value->kind != Kind::Blob || value->bytes.size() != sizeof(int32_t)) {
+        return ESP_ERR_NVS_NOT_FOUND;
+    }
+    std::memcpy(out_value, value->bytes.data(), sizeof(int32_t));
+    return ESP_OK;
 }
 
 esp_err_t nvs_set_i32(nvs_handle_t handle, const char* key, int32_t value) {
-    (void)handle;
-    (void)key;
-    (void)value;
+    Handle* h = GetHandle(handle);
+    if (h == nullptr || h->mode != NVS_READWRITE || key == nullptr) {
+        return ESP_FAIL;
+    }
+    if (g_write_fails) {
+        return ESP_FAIL;
+    }
+    std::string bytes(reinterpret_cast<const char*>(&value), sizeof(value));
+    g_store[h->partition][h->ns][key] = Value{Kind::Blob, bytes};
     return ESP_OK;
 }
 
@@ -308,6 +334,9 @@ esp_err_t nvs_get_u8(nvs_handle_t handle, const char* key, uint8_t* out_value) {
 esp_err_t nvs_set_u8(nvs_handle_t handle, const char* key, uint8_t value) {
     Handle* h = GetHandle(handle);
     if (h == nullptr || h->mode != NVS_READWRITE || key == nullptr) {
+        return ESP_FAIL;
+    }
+    if (g_write_fails) {
         return ESP_FAIL;
     }
     g_store[h->partition][h->ns][key] = Value{Kind::U8, std::string(1, static_cast<char>(value))};
@@ -364,7 +393,7 @@ esp_err_t esp_flash_read(void* chip, void* buffer, uint32_t address, size_t leng
 
 esp_err_t esp_flash_erase_region(void* chip, uint32_t address, size_t length) {
     (void)chip;
-    if (address != 0xFFF000 || length != 4096) {
+    if (g_flash_write_fails || address != 0xFFF000 || length != 4096) {
         return ESP_FAIL;
     }
     g_flash_cal_valid = false;
@@ -373,7 +402,8 @@ esp_err_t esp_flash_erase_region(void* chip, uint32_t address, size_t length) {
 
 esp_err_t esp_flash_write(void* chip, const void* buffer, uint32_t address, size_t length) {
     (void)chip;
-    if (buffer == nullptr || address != 0xFFF000 || length != sizeof(g_flash_cal)) {
+    if (g_flash_write_fails || buffer == nullptr || address != 0xFFF000 ||
+        length != sizeof(g_flash_cal)) {
         return ESP_FAIL;
     }
     std::memcpy(g_flash_cal, buffer, length);

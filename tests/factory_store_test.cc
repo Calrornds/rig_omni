@@ -2,6 +2,7 @@
 #define CONFIG_BOARD_TYPE_PUPPY 1
 #endif
 
+#include "../main/boards/puppy/boot_calibration.h"
 #include "../main/boards/puppy/factory_store.h"
 #include "../main/boards/puppy/zero_pos_store.h"
 #include "../main/settings.h"
@@ -421,6 +422,19 @@ int main() {
            "a failed nvs save still writes the flash calibration copy");
 
     HostNvsReset();
+    HostNvsSetPartitionPresent(false);
+    HostNvsSetOpenFails(true);
+    HostFlashSetCal(flash_cal, kZeroPosCount);
+    FactoryStoreInit();
+    SetMotorFeedback(recalibrated);
+    HostFlashSetWriteFails(true);
+    Expect(!WriteZeroPos(), "calibration fails when nvs and flash both fail");
+    Expect(HostFlashMatches(flash_cal),
+           "a failed save leaves the old flash calibration in place");
+    HostFlashSetWriteFails(false);
+    HostNvsSetOpenFails(false);
+
+    HostNvsReset();
     SeedCurrentRobot();
     FactoryStoreInit();
     const uint32_t invalid_cal[kZeroPosCount] = {2400, 600, 199, 600, 1500};
@@ -533,26 +547,48 @@ int main() {
     Expect(other_destructor.find("ESP_ERROR_CHECK(nvs_commit(nvs_handle_))") != std::string::npos,
            "non-Puppy destructor commit still uses ESP_ERROR_CHECK");
 
-    const std::string cal_tool = SliceBetween(puppy_board, "self.dog.calibrate", "self.dog.Wave");
-    Expect(!cal_tool.empty(), "self.dog.calibrate is present");
-    Expect(cal_tool.find("return true;") != std::string::npos,
-           "a saved calibration still answers true");
-    Expect(cal_tool.find("throw") != std::string::npos,
+    HostNvsReset();
+    SeedCurrentRobot();
+    FactoryStoreInit();
+    int calibrate_mode = 1;
+    const bool leaving_reject = true;
+    SetMotorFeedback(invalid_cal);
+    if (!WriteZeroPos()) {
+        calibrate_mode = 1;
+    } else {
+        calibrate_mode = 0;
+    }
+    Expect(CalibrationExitRejected(leaving_reject, calibrate_mode),
            "a rejected calibration answers an error");
-    Expect(cal_tool.find("Calibrate(mode);\n                return true;") == std::string::npos,
-           "self.dog.calibrate does not always answer true");
 
-    const std::string check_cal = SliceBetween(puppy_board, "void CheckCalibration(",
-                                               "bool GetBatteryLevel(");
-    Expect(!check_cal.empty(), "CheckCalibration is present");
-    Expect(check_cal.find("while (LoadCalibrateMode() == 1)") != std::string::npos,
+    calibrate_mode = 1;
+    SetMotorFeedback(recalibrated);
+    if (!WriteZeroPos()) {
+        calibrate_mode = 1;
+    } else {
+        calibrate_mode = 0;
+    }
+    Expect(!CalibrationExitRejected(true, calibrate_mode),
+           "a saved calibration still answers true");
+
+    const short unknown_fb[kZeroPosCount] = {
+        kServoFeedbackUnknown, kServoFeedbackUnknown, kServoFeedbackUnknown,
+        kServoFeedbackUnknown, kServoFeedbackUnknown};
+    Expect(!BootCalibrationShouldSkipWait(unknown_fb, kZeroPosCount),
+           "an inconclusive servo read stays uncalibrated");
+    const short mixed_fb[kZeroPosCount] = {1500, 1500, kServoFeedbackUnknown, 1500, 1500};
+    Expect(!BootCalibrationShouldSkipWait(mixed_fb, kZeroPosCount),
+           "one missing servo reply stays uncalibrated");
+    const short in_range_fb[kZeroPosCount] = {1500, 1500, 1500, 1500, 1500};
+    Expect(!BootCalibrationShouldSkipWait(in_range_fb, kZeroPosCount),
            "in-range uncalibrated boot still waits for calibration");
-    Expect(check_cal.find("FbPos") != std::string::npos,
-           "boot calibration wait reads servo feedback");
-    const auto range_at = check_cal.find("FbPos");
-    const auto wait_at = check_cal.find("while (LoadCalibrateMode() == 1)");
-    Expect(range_at != std::string::npos && wait_at != std::string::npos && range_at < wait_at,
+    const short out_fb[kZeroPosCount] = {1500, 1500, 199, 1500, 1500};
+    Expect(BootCalibrationShouldSkipWait(out_fb, kZeroPosCount),
            "an out-of-range servo skips the boot calibration wait");
+    Expect(BootClickIgnoredDuringCalibration(1, false),
+           "BOOT stays quiet while calibration wait is active");
+    Expect(!BootClickIgnoredDuringCalibration(1, true),
+           "BOOT stays responsive after the calibration wait is skipped");
 
     HostNvsReset();
     SeedCurrentRobot();
@@ -569,6 +605,21 @@ int main() {
     }
     HostNvsSetCommitFails(false);
     Expect(true, "a failed nvs_commit in the Settings destructor does not abort");
+
+    HostNvsReset();
+    SeedCurrentRobot();
+    FactoryStoreInit();
+    HostNvsSetWriteFails(true);
+    {
+        Settings display("display", true);
+        display.SetString("theme", "dark");
+        display.SetInt("brightness", 40);
+        display.SetBool("sleep_mode", true);
+    }
+    HostNvsSetWriteFails(false);
+    Expect(!HostNvsHas("nvs", "display", "theme"),
+           "a failed Puppy SetString does not store the value");
+    Expect(true, "a failed Puppy SetString, SetInt, or SetBool does not abort");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";

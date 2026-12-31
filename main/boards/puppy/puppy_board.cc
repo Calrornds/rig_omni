@@ -30,6 +30,7 @@
 
 #include "esp_lcd_gc9a01.h"
 #include "robot.h"
+#include "boot_calibration.h"
 #include "zero_pos_store.h"
 #include "robot_action.h"
 #include "imu.h"
@@ -73,6 +74,7 @@ private:
     esp_timer_handle_t long_press_timer_ = nullptr;  // 长按检测定时器
     esp_timer_handle_t wake_timer_ = nullptr;
     bool nvs_reset_emotion_shown_ = false;  // 是否已显示 nvs_reset 表情
+    bool boot_calibration_wait_skipped_ = false;
     std::atomic<bool> wake_audio_ready_{false};
     std::atomic<bool> wake_stop_{false};
     std::atomic<bool> wake_interaction_{false};
@@ -371,7 +373,8 @@ private:
         boot_button_.OnPressDown([this]() {
             ClearSuppressedBootClickOnPress();
             // 标定模式下不处理长按
-            if (calibrate_mode == 1) {
+            if (BootClickIgnoredDuringCalibration(LoadCalibrateMode(),
+                                                 boot_calibration_wait_skipped_)) {
                 return;
             }
             if (GrokiWakeActive()) {
@@ -429,7 +432,9 @@ private:
         // 保持原有的单击功能
         boot_button_.OnClick([this]() {
             // 标定模式下不处理单击（三连击由 detect_triple_click 处理）
-            if (calibrate_mode == 1 || ConsumeSuppressedBootClick()) {
+            if (BootClickIgnoredDuringCalibration(LoadCalibrateMode(),
+                                                 boot_calibration_wait_skipped_) ||
+                ConsumeSuppressedBootClick()) {
                 return;
             }
             if (RigSafetyBootClick(rig_script_running()) == RigBootClick::EmergencyStop) {
@@ -549,7 +554,7 @@ private:
                 ESP_LOGI(TAG, "Calibrate called with mode=%d", mode);
                 const bool leaving = mode == 0 && LoadCalibrateMode() == 1;
                 Calibrate(mode);
-                if (leaving && LoadCalibrateMode() == 1) {
+                if (CalibrationExitRejected(leaving, LoadCalibrateMode())) {
                     throw std::runtime_error(Lang::Strings::CALIBRATION_REJECTED());
                 }
                 return true;
@@ -1314,18 +1319,33 @@ public:
             return;
         }
 
-        for (int i = 0; i < MOTOR_NUM; i++) {
-            ReadMotorState(static_cast<uint8_t>(i + 1));
-        }
-        vTaskDelay(pdMS_TO_TICKS(MOTOR_RX_TASK_INTERVAL_MS * 2));
-        for (int i = 0; i < MOTOR_NUM; i++) {
-            if (motor[i].FbPos < static_cast<short>(kZeroPosMin) ||
-                motor[i].FbPos > static_cast<short>(kZeroPosMax)) {
-                ESP_LOGW(TAG, "Servo %d feedback %d is outside %u to %u, skipping calibration wait",
-                         i + 1, static_cast<int>(motor[i].FbPos),
-                         static_cast<unsigned>(kZeroPosMin), static_cast<unsigned>(kZeroPosMax));
-                return;
+        short fb[MOTOR_NUM];
+        for (int attempt = 0; attempt < kBootServoReadAttempts; attempt++) {
+            for (int i = 0; i < MOTOR_NUM; i++) {
+                motor[i].FbPos = kServoFeedbackUnknown;
+                ReadMotorState(static_cast<uint8_t>(i + 1));
+                vTaskDelay(pdMS_TO_TICKS(MOTOR_RX_TASK_INTERVAL_MS));
+                fb[i] = motor[i].FbPos;
             }
+            bool all_known = true;
+            for (int i = 0; i < MOTOR_NUM; i++) {
+                if (!ServoFeedbackKnown(fb[i])) {
+                    all_known = false;
+                    break;
+                }
+            }
+            if (all_known) {
+                break;
+            }
+        }
+        if (BootCalibrationShouldSkipWait(fb, MOTOR_NUM)) {
+            ESP_LOGW(TAG, "A servo is outside %u to %u, skipping calibration wait",
+                     static_cast<unsigned>(kZeroPosMin), static_cast<unsigned>(kZeroPosMax));
+            if (display != nullptr) {
+                display->ShowNotification(Lang::Strings::CALIBRATION_REJECTED());
+            }
+            boot_calibration_wait_skipped_ = true;
+            return;
         }
 
         CancelWake(GrokiWakeCancelReason::Calibration);

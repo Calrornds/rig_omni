@@ -10,6 +10,8 @@ void HostNvsSetStrFailBudget(int remaining_failures);
 void HostNvsSetStrFailOnCall(int call_number);
 void HostNvsSetCommitFails(bool fails);
 void HostNvsSetOpenFails(bool fails);
+void HostNvsSetWriteFails(bool fails);
+void HostFlashSetWriteFails(bool fails);
 void HostNvsEraseDefault();
 void HostFlashSetCal(const uint32_t* data, size_t count);
 void HostFlashClearCal();
