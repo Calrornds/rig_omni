@@ -69,14 +69,24 @@ Settings::Settings(const std::string& ns, bool read_write) : ns_(ns), read_write
 Settings::~Settings() {
     if (nvs_handle_ != 0) {
         if (read_write_ && dirty_) {
+#if defined(CONFIG_BOARD_TYPE_PUPPY)
+            esp_err_t err = nvs_commit(nvs_handle_);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "nvs_commit failed: %d", static_cast<int>(err));
+            }
+#else
             ESP_ERROR_CHECK(nvs_commit(nvs_handle_));
+#endif
         }
         nvs_close(nvs_handle_);
     }
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
     if (nvs_fab_handle_ != 0) {
         if (read_write_ && fab_dirty_) {
-            ESP_ERROR_CHECK(nvs_commit(nvs_fab_handle_));
+            esp_err_t err = nvs_commit(nvs_fab_handle_);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "nvs_commit failed: %d", static_cast<int>(err));
+            }
         }
         nvs_close(nvs_fab_handle_);
     }

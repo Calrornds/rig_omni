@@ -30,6 +30,7 @@
 
 #include "esp_lcd_gc9a01.h"
 #include "robot.h"
+#include "zero_pos_store.h"
 #include "robot_action.h"
 #include "imu.h"
 #include "dog_move.h"
@@ -546,7 +547,11 @@ private:
             }), [this](const PropertyList& properties) -> ReturnValue {
                 int mode = properties["mode"].value<int>();
                 ESP_LOGI(TAG, "Calibrate called with mode=%d", mode);
+                const bool leaving = mode == 0 && LoadCalibrateMode() == 1;
                 Calibrate(mode);
+                if (leaving && LoadCalibrateMode() == 1) {
+                    throw std::runtime_error(Lang::Strings::CALIBRATION_REJECTED());
+                }
                 return true;
             });
 
@@ -1307,6 +1312,20 @@ public:
         if (LoadCalibrateMode() != 1) {
             ESP_LOGI(TAG, "Device already calibrated, skipping calibration");
             return;
+        }
+
+        for (int i = 0; i < MOTOR_NUM; i++) {
+            ReadMotorState(static_cast<uint8_t>(i + 1));
+        }
+        vTaskDelay(pdMS_TO_TICKS(MOTOR_RX_TASK_INTERVAL_MS * 2));
+        for (int i = 0; i < MOTOR_NUM; i++) {
+            if (motor[i].FbPos < static_cast<short>(kZeroPosMin) ||
+                motor[i].FbPos > static_cast<short>(kZeroPosMax)) {
+                ESP_LOGW(TAG, "Servo %d feedback %d is outside %u to %u, skipping calibration wait",
+                         i + 1, static_cast<int>(motor[i].FbPos),
+                         static_cast<unsigned>(kZeroPosMin), static_cast<unsigned>(kZeroPosMax));
+                return;
+            }
         }
 
         CancelWake(GrokiWakeCancelReason::Calibration);

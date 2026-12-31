@@ -87,6 +87,18 @@ bool HostFlashMatches(const uint32_t* data) {
     return ZeroPosBlocksEqual(flash_data, data, kZeroPosCount);
 }
 
+std::string SliceBetween(const std::string& text, const char* start, const char* end) {
+    auto from = text.find(start);
+    if (from == std::string::npos) {
+        return {};
+    }
+    auto to = text.find(end, from);
+    if (to == std::string::npos) {
+        return text.substr(from);
+    }
+    return text.substr(from, to - from);
+}
+
 bool PartitionLineHas(const std::string& csv, const char* name, const char* offset,
                       const char* size) {
     std::istringstream in(csv);
@@ -506,6 +518,57 @@ int main() {
            "Settings validates calibration with the shared motor count");
     Expect(settings.find("uint32_t data[5]") == std::string::npos,
            "Settings does not hardcode the motor count");
+
+    const std::string destructor = SliceBetween(settings, "Settings::~Settings()",
+                                                "bool Settings::UseFactory(");
+    Expect(!destructor.empty(), "Settings destructor is present");
+    Expect(destructor.find("ESP_LOGE") != std::string::npos,
+           "a failed destructor commit is logged");
+    const std::string puppy_destructor = SliceBetween(destructor, "#if defined(CONFIG_BOARD_TYPE_PUPPY)",
+                                                      "#else");
+    Expect(!puppy_destructor.empty() &&
+               puppy_destructor.find("ESP_ERROR_CHECK(nvs_commit") == std::string::npos,
+           "Puppy destructor commit does not abort");
+    const std::string other_destructor = SliceBetween(destructor, "#else", "#endif");
+    Expect(other_destructor.find("ESP_ERROR_CHECK(nvs_commit(nvs_handle_))") != std::string::npos,
+           "non-Puppy destructor commit still uses ESP_ERROR_CHECK");
+
+    const std::string cal_tool = SliceBetween(puppy_board, "self.dog.calibrate", "self.dog.Wave");
+    Expect(!cal_tool.empty(), "self.dog.calibrate is present");
+    Expect(cal_tool.find("return true;") != std::string::npos,
+           "a saved calibration still answers true");
+    Expect(cal_tool.find("throw") != std::string::npos,
+           "a rejected calibration answers an error");
+    Expect(cal_tool.find("Calibrate(mode);\n                return true;") == std::string::npos,
+           "self.dog.calibrate does not always answer true");
+
+    const std::string check_cal = SliceBetween(puppy_board, "void CheckCalibration(",
+                                               "bool GetBatteryLevel(");
+    Expect(!check_cal.empty(), "CheckCalibration is present");
+    Expect(check_cal.find("while (LoadCalibrateMode() == 1)") != std::string::npos,
+           "in-range uncalibrated boot still waits for calibration");
+    Expect(check_cal.find("FbPos") != std::string::npos,
+           "boot calibration wait reads servo feedback");
+    const auto range_at = check_cal.find("FbPos");
+    const auto wait_at = check_cal.find("while (LoadCalibrateMode() == 1)");
+    Expect(range_at != std::string::npos && wait_at != std::string::npos && range_at < wait_at,
+           "an out-of-range servo skips the boot calibration wait");
+
+    HostNvsReset();
+    SeedCurrentRobot();
+    FactoryStoreInit();
+    HostNvsSetCommitFails(true);
+    {
+        Settings display("display", true);
+        display.SetString("theme", "dark");
+    }
+    {
+        Settings cal("cal", true);
+        const uint32_t zeros[kZeroPosCount] = {2400, 600, 2400, 600, 1500};
+        Expect(cal.SetBlob("zero", CalBlob(zeros)), "factory calibration write still accepts the blob");
+    }
+    HostNvsSetCommitFails(false);
+    Expect(true, "a failed nvs_commit in the Settings destructor does not abort");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";
