@@ -668,20 +668,40 @@ int main() {
     Expect(!BootCalibrationWaitSkippedAfterLeave(),
            "leaving calibration clears the wait-skipped flag");
 
-    bool wait_skipped = true;
+    const std::string robot_cc = ReadRepoFile("main/boards/puppy/robot.cc");
+    const std::string puppy_board_src = ReadRepoFile("main/boards/puppy/puppy_board.cc");
+    const std::string enter_shared = SliceBetween(robot_cc, "void EnterDogCalibration()",
+                                                  "bool LeaveDogCalibration(");
+    const std::string leave_shared = SliceBetween(robot_cc, "bool LeaveDogCalibration(",
+                                                  "uint8_t LoadMotorLoad(");
+
+    struct SkipFlagSim {
+        bool wait_skipped = true;
+        int stores = 0;
+        void StoreBootCalibrationWaitSkipped(bool value) {
+            wait_skipped = value;
+            stores++;
+        }
+    };
+    SkipFlagSim skip_sim;
     int calibrate_mode_after_skip = 1;
-    wait_skipped = BootCalibrationWaitSkippedAfterLeave();
+    if (leave_shared.find("StoreBootCalibrationWaitSkipped") != std::string::npos &&
+        leave_shared.find("BootCalibrationWaitSkippedAfterLeave") != std::string::npos) {
+        skip_sim.StoreBootCalibrationWaitSkipped(BootCalibrationWaitSkippedAfterLeave());
+    }
     calibrate_mode_after_skip = 0;
-    wait_skipped = BootCalibrationWaitSkippedAfterEnter(wait_skipped);
+    if (enter_shared.find("StoreBootCalibrationWaitSkipped") != std::string::npos &&
+        enter_shared.find("BootCalibrationWaitSkippedAfterEnter") != std::string::npos) {
+        skip_sim.StoreBootCalibrationWaitSkipped(
+            BootCalibrationWaitSkippedAfterEnter(skip_sim.wait_skipped));
+    }
     calibrate_mode_after_skip = 1;
-    Expect(calibrate_mode_after_skip == 1 &&
-               BootClickIgnoredDuringCalibration(calibrate_mode_after_skip, wait_skipped),
+    Expect(skip_sim.stores == 2 && calibrate_mode_after_skip == 1 &&
+               BootClickIgnoredDuringCalibration(calibrate_mode_after_skip, skip_sim.wait_skipped),
            "after a skipped boot wait, leaving and re-entering calibration ignores a BOOT click");
     Expect(BootNvsEraseBlockedDuringCalibration(calibrate_mode_after_skip),
            "NVS erase stays blocked after that re-entry");
 
-    const std::string robot_cc = ReadRepoFile("main/boards/puppy/robot.cc");
-    const std::string puppy_board_src = ReadRepoFile("main/boards/puppy/puppy_board.cc");
     const std::string triple = SliceBetween(robot_cc, "void detect_triple_click()",
                                             "if (level == 1 && button_pressed)");
     const std::string tool_cal = SliceBetween(puppy_board_src, "void Calibrate(",
@@ -692,8 +712,6 @@ int main() {
     Expect(tool_cal.find("EnterDogCalibration()") != std::string::npos &&
                tool_cal.find("LeaveDogCalibration(false)") != std::string::npos,
            "the calibrate tool enters and leaves through the shared calibration path");
-    const std::string leave_shared = SliceBetween(robot_cc, "bool LeaveDogCalibration(",
-                                                  "uint8_t LoadMotorLoad(");
     Expect(leave_shared.find("if (!WriteZeroPos())") != std::string::npos,
            "a failed calibration save stays in calibration mode");
     Expect(leave_shared.find("SuppressNextBootClick()") != std::string::npos &&
@@ -708,6 +726,10 @@ int main() {
            "protected factory keys come from one list");
     Expect(factory_cc_src.find("kFactoryProtectedKeys") != std::string::npos,
            "migration copies the protected factory key list");
+    Expect(FactoryProtectedBlobsHaveMigration(),
+           "every protected blob key has a factory migration");
+    Expect(factory_cc_src.find("CopyCalIfNeeded") != std::string::npos,
+           "cal/zero is the migrated protected blob");
     Expect(settings_src.find("NvsReadString") != std::string::npos &&
                factory_cc_src.find("NvsReadString") != std::string::npos,
            "Settings and factory store share one NVS string reader");

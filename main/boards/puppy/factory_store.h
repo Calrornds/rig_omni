@@ -26,6 +26,34 @@ inline constexpr FactoryProtectedKey kFactoryProtectedKeys[] = {
 inline constexpr size_t kFactoryProtectedKeyCount =
     sizeof(kFactoryProtectedKeys) / sizeof(kFactoryProtectedKeys[0]);
 
+inline constexpr bool FactoryCStringEq(const char* a, const char* b) {
+    if (a == nullptr || b == nullptr) {
+        return a == b;
+    }
+    while (*a != '\0' && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
+inline constexpr bool FactoryProtectedBlobHasMigration(const FactoryProtectedKey& key) {
+    return key.blob && FactoryCStringEq(key.ns, "cal") && FactoryCStringEq(key.key, "zero");
+}
+
+inline constexpr bool FactoryProtectedBlobsHaveMigration() {
+    for (size_t i = 0; i < kFactoryProtectedKeyCount; i++) {
+        if (kFactoryProtectedKeys[i].blob &&
+            !FactoryProtectedBlobHasMigration(kFactoryProtectedKeys[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static_assert(FactoryProtectedBlobsHaveMigration(),
+              "every protected blob key needs a factory migration");
+
 inline bool FactoryNamespaceUsesFactory(const char* ns) {
     if (ns == nullptr) {
         return false;
