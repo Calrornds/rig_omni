@@ -33,6 +33,8 @@ private:
     nvs_handle_t nvs_fab_handle_ = 0;
     bool fab_dirty_ = false;
     bool UseFactory(const std::string& key) const;
+    nvs_handle_t WriteHandle(const std::string& key, bool* factory) const;
+    void MarkWritten(bool factory);
 #endif
 };
 

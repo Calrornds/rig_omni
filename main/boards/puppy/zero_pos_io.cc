@@ -43,28 +43,34 @@ static void DropStaleZeroPosNvs() {
     settings.EraseKey("zero");
 }
 
+static bool ReadStoredZeroPosCopies(uint32_t* fab_data, uint32_t* nvs_data, bool* fab_valid,
+                                    bool* nvs_valid) {
+    if (fab_data == nullptr || nvs_data == nullptr || fab_valid == nullptr || nvs_valid == nullptr) {
+        return false;
+    }
+    *fab_valid = FactoryStoreReadValidatedCal(fab_data);
+    *nvs_valid = false;
+    const bool factory_ready = FactoryStoreReady();
+    const bool migrated = FactoryStoreMigrated();
+    if (FactoryCalibrationMayReadCurrentNvs(factory_ready, migrated)) {
+        *nvs_valid = CurrentNvsReadValidatedCal(nvs_data);
+    }
+    return true;
+}
+
 static bool ReadStoredNvsZeroPos(uint32_t* data) {
     if (data == nullptr) {
         return false;
     }
-    std::string blob;
     uint32_t fab_data[MOTOR_NUM] = {0};
     uint32_t nvs_data[MOTOR_NUM] = {0};
     bool fab_valid = false;
     bool nvs_valid = false;
-    if (FactoryStoreReadBlob("cal", "zero", &blob) && blob.size() == sizeof(fab_data)) {
-        memcpy(fab_data, blob.data(), sizeof(fab_data));
-        fab_valid = ZeroPosBlockValid(fab_data, MOTOR_NUM);
+    if (!ReadStoredZeroPosCopies(fab_data, nvs_data, &fab_valid, &nvs_valid)) {
+        return false;
     }
     const bool factory_ready = FactoryStoreReady();
     const bool migrated = FactoryStoreMigrated();
-    if (!factory_ready || !migrated) {
-        Settings settings("cal", false);
-        if (settings.GetBlob("zero", &blob) && blob.size() == sizeof(nvs_data)) {
-            memcpy(nvs_data, blob.data(), sizeof(nvs_data));
-            nvs_valid = ZeroPosBlockValid(nvs_data, MOTOR_NUM);
-        }
-    }
     switch (ChooseFactoryZeroPosSource(factory_ready, migrated, fab_valid, false, nvs_valid)) {
         case FactoryZeroPosSource::Factory:
             memcpy(data, fab_data, sizeof(fab_data));
@@ -165,10 +171,8 @@ bool ReadZeroPos(){
     bool fab_valid = false;
     bool nvs_valid = false;
     bool flash_valid = false;
-    std::string blob;
-    if (FactoryStoreReadBlob("cal", "zero", &blob) && blob.size() == sizeof(fab_data)) {
-        memcpy(fab_data, blob.data(), sizeof(fab_data));
-        fab_valid = ZeroPosBlockValid(fab_data, MOTOR_NUM);
+    if (!ReadStoredZeroPosCopies(fab_data, nvs_data, &fab_valid, &nvs_valid)) {
+        return false;
     }
     esp_err_t err = esp_flash_read(NULL, flash_data, FLASH_ZERO_POS_ADDR, sizeof(flash_data));
     if (err == ESP_OK) {
@@ -176,13 +180,6 @@ bool ReadZeroPos(){
     }
     const bool factory_ready = FactoryStoreReady();
     const bool migrated = FactoryStoreMigrated();
-    if (!factory_ready || !migrated) {
-        Settings settings("cal", false);
-        if (settings.GetBlob("zero", &blob) && blob.size() == sizeof(nvs_data)) {
-            memcpy(nvs_data, blob.data(), sizeof(nvs_data));
-            nvs_valid = ZeroPosBlockValid(nvs_data, MOTOR_NUM);
-        }
-    }
     switch (ChooseFactoryZeroPosSource(factory_ready, migrated, fab_valid, flash_valid, nvs_valid)) {
         case FactoryZeroPosSource::Factory:
             if (!ApplyZeroPosData(fab_data)) {

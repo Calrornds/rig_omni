@@ -108,3 +108,7 @@ inline bool BootCalibrationWaitSkippedAfterEnter(bool wait_skipped) {
     (void)wait_skipped;
     return false;
 }
+
+inline bool BootCalibrationWaitSkippedAfterLeave() {
+    return false;
+}

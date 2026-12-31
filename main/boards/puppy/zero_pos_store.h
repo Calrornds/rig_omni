@@ -90,3 +90,7 @@ inline bool ZeroPosFlashNeedsRewrite(bool nvs_valid, bool flash_valid, bool bloc
 inline bool ZeroPosShouldDropStaleNvs(bool nvs_saved) {
     return !nvs_saved;
 }
+
+inline bool FactoryCalibrationMayReadCurrentNvs(bool factory_ready, bool migrated) {
+    return !factory_ready || !migrated;
+}

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <string>
 
@@ -7,26 +9,81 @@ inline constexpr const char* kFactoryPartitionName = "nvs_fab";
 inline constexpr const char* kFactoryMetaNs = "factory";
 inline constexpr const char* kFactoryMigratedKey = "migrated";
 
+struct FactoryProtectedKey {
+    const char* ns;
+    const char* key;
+    bool blob;
+};
+
+inline constexpr FactoryProtectedKey kFactoryProtectedKeys[] = {
+    {"websocket", "url", false},
+    {"websocket", "cf_id", false},
+    {"websocket", "cf_secret", false},
+    {"wifi", "ota_url", false},
+    {"cal", "zero", true},
+};
+
+inline constexpr size_t kFactoryProtectedKeyCount =
+    sizeof(kFactoryProtectedKeys) / sizeof(kFactoryProtectedKeys[0]);
+
+inline constexpr bool FactoryCStringEq(const char* a, const char* b) {
+    if (a == nullptr || b == nullptr) {
+        return a == b;
+    }
+    while (*a != '\0' && *a == *b) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
+inline constexpr bool FactoryProtectedBlobHasMigration(const FactoryProtectedKey& key) {
+    return key.blob && FactoryCStringEq(key.ns, "cal") && FactoryCStringEq(key.key, "zero");
+}
+
+inline constexpr bool FactoryProtectedBlobsHaveMigration() {
+    for (size_t i = 0; i < kFactoryProtectedKeyCount; i++) {
+        if (kFactoryProtectedKeys[i].blob &&
+            !FactoryProtectedBlobHasMigration(kFactoryProtectedKeys[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static_assert(FactoryProtectedBlobsHaveMigration(),
+              "every protected blob key needs a factory migration");
+
 inline bool FactoryNamespaceUsesFactory(const char* ns) {
     if (ns == nullptr) {
         return false;
     }
-    return std::strcmp(ns, "websocket") == 0 || std::strcmp(ns, "cal") == 0 ||
-           std::strcmp(ns, "wifi") == 0;
+    for (size_t i = 0; i < kFactoryProtectedKeyCount; i++) {
+        if (std::strcmp(ns, kFactoryProtectedKeys[i].ns) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 inline bool FactoryKeyIsProtected(const char* ns, const char* key) {
     if (ns == nullptr || key == nullptr) {
         return false;
     }
-    if (std::strcmp(ns, "websocket") == 0) {
-        return std::strcmp(key, "url") == 0 || std::strcmp(key, "cf_id") == 0 ||
-               std::strcmp(key, "cf_secret") == 0;
+    for (size_t i = 0; i < kFactoryProtectedKeyCount; i++) {
+        if (std::strcmp(ns, kFactoryProtectedKeys[i].ns) == 0 &&
+            std::strcmp(key, kFactoryProtectedKeys[i].key) == 0) {
+            return true;
+        }
     }
-    if (std::strcmp(ns, "wifi") == 0) {
-        return std::strcmp(key, "ota_url") == 0;
+    return false;
+}
+
+inline bool FactoryOtaBlocksWebsocketKey(const char* key) {
+    if (key == nullptr) {
+        return false;
     }
-    return std::strcmp(ns, "cal") == 0 && std::strcmp(key, "zero") == 0;
+    return FactoryKeyIsProtected("websocket", key) || std::strcmp(key, "token") == 0;
 }
 
 enum class FactoryReadSource {
@@ -99,3 +156,5 @@ bool FactoryStoreMigrated();
 void FactoryStoreInit();
 bool FactoryStoreReadString(const char* ns, const char* key, std::string* value);
 bool FactoryStoreReadBlob(const char* ns, const char* key, std::string* value);
+bool FactoryStoreReadValidatedCal(uint32_t* data);
+bool CurrentNvsReadValidatedCal(uint32_t* data);

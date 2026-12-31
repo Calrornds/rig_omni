@@ -8,11 +8,9 @@
 
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
 #include "factory_store.h"
+#include "nvs_read.h"
 #include "zero_pos_store.h"
-#endif
-
-#define TAG "Settings"
-
+#else
 namespace {
 
 bool ReadNvsString(nvs_handle_t handle, const char* key, std::string* value) {
@@ -55,6 +53,9 @@ bool ReadNvsBlob(nvs_handle_t handle, const char* key, std::string* value) {
 }
 
 }  // namespace
+#endif
+
+#define TAG "Settings"
 
 Settings::Settings(const std::string& ns, bool read_write) : ns_(ns), read_write_(read_write) {
     nvs_open(ns.c_str(), read_write_ ? NVS_READWRITE : NVS_READONLY, &nvs_handle_);
@@ -97,22 +98,44 @@ Settings::~Settings() {
 bool Settings::UseFactory(const std::string& key) const {
     return nvs_fab_handle_ != 0 && FactoryKeyIsProtected(ns_.c_str(), key.c_str());
 }
+
+nvs_handle_t Settings::WriteHandle(const std::string& key, bool* factory) const {
+    const bool use_factory = UseFactory(key);
+    if (factory != nullptr) {
+        *factory = use_factory;
+    }
+    return use_factory ? nvs_fab_handle_ : nvs_handle_;
+}
+
+void Settings::MarkWritten(bool factory) {
+    if (factory) {
+        fab_dirty_ = true;
+        return;
+    }
+    dirty_ = true;
+}
 #endif
 
 std::string Settings::GetString(const std::string& key, const std::string& default_value) {
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
     if (UseFactory(key)) {
         std::string factory_value;
-        if (ReadNvsString(nvs_fab_handle_, key.c_str(), &factory_value)) {
+        if (NvsReadString(nvs_fab_handle_, key.c_str(), &factory_value)) {
             return factory_value;
         }
     }
-#endif
+    std::string value;
+    if (!NvsReadString(nvs_handle_, key.c_str(), &value)) {
+        return default_value;
+    }
+    return value;
+#else
     std::string value;
     if (!ReadNvsString(nvs_handle_, key.c_str(), &value)) {
         return default_value;
     }
     return value;
+#endif
 }
 
 void Settings::SetString(const std::string& key, const std::string& value) {
@@ -121,21 +144,14 @@ void Settings::SetString(const std::string& key, const std::string& value) {
         return;
     }
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
-    if (UseFactory(key)) {
-        esp_err_t err = nvs_set_str(nvs_fab_handle_, key.c_str(), value.c_str());
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "nvs_set_str failed: %d", static_cast<int>(err));
-            return;
-        }
-        fab_dirty_ = true;
-        return;
-    }
-    esp_err_t err = nvs_set_str(nvs_handle_, key.c_str(), value.c_str());
+    bool factory = false;
+    const nvs_handle_t handle = WriteHandle(key, &factory);
+    esp_err_t err = nvs_set_str(handle, key.c_str(), value.c_str());
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "nvs_set_str failed: %d", static_cast<int>(err));
         return;
     }
-    dirty_ = true;
+    MarkWritten(factory);
 #else
     ESP_ERROR_CHECK(nvs_set_str(nvs_handle_, key.c_str(), value.c_str()));
     dirty_ = true;
@@ -168,21 +184,14 @@ void Settings::SetInt(const std::string& key, int32_t value) {
         return;
     }
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
-    if (UseFactory(key)) {
-        esp_err_t err = nvs_set_i32(nvs_fab_handle_, key.c_str(), value);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "nvs_set_i32 failed: %d", static_cast<int>(err));
-            return;
-        }
-        fab_dirty_ = true;
-        return;
-    }
-    esp_err_t err = nvs_set_i32(nvs_handle_, key.c_str(), value);
+    bool factory = false;
+    const nvs_handle_t handle = WriteHandle(key, &factory);
+    esp_err_t err = nvs_set_i32(handle, key.c_str(), value);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "nvs_set_i32 failed: %d", static_cast<int>(err));
         return;
     }
-    dirty_ = true;
+    MarkWritten(factory);
 #else
     ESP_ERROR_CHECK(nvs_set_i32(nvs_handle_, key.c_str(), value));
     dirty_ = true;
@@ -215,21 +224,14 @@ void Settings::SetBool(const std::string& key, bool value) {
         return;
     }
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
-    if (UseFactory(key)) {
-        esp_err_t err = nvs_set_u8(nvs_fab_handle_, key.c_str(), value ? 1 : 0);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "nvs_set_u8 failed: %d", static_cast<int>(err));
-            return;
-        }
-        fab_dirty_ = true;
-        return;
-    }
-    esp_err_t err = nvs_set_u8(nvs_handle_, key.c_str(), value ? 1 : 0);
+    bool factory = false;
+    const nvs_handle_t handle = WriteHandle(key, &factory);
+    esp_err_t err = nvs_set_u8(handle, key.c_str(), value ? 1 : 0);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "nvs_set_u8 failed: %d", static_cast<int>(err));
         return;
     }
-    dirty_ = true;
+    MarkWritten(factory);
 #else
     ESP_ERROR_CHECK(nvs_set_u8(nvs_handle_, key.c_str(), value ? 1 : 0));
     dirty_ = true;
@@ -274,7 +276,7 @@ void Settings::EraseKey(const std::string& key) {
 
 bool Settings::GetBlob(const std::string& key, std::string* value) {
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
-    if (UseFactory(key) && ReadNvsBlob(nvs_fab_handle_, key.c_str(), value)) {
+    if (UseFactory(key) && NvsReadBlob(nvs_fab_handle_, key.c_str(), value)) {
         if (ns_ == "cal" && key == "zero") {
             if (value->size() == sizeof(uint32_t) * kZeroPosCount) {
                 uint32_t data[kZeroPosCount];
@@ -284,17 +286,20 @@ bool Settings::GetBlob(const std::string& key, std::string* value) {
                 }
             }
             value->clear();
-            if (FactoryStoreMigrated()) {
+            if (!FactoryCalibrationMayReadCurrentNvs(FactoryStoreReady(), FactoryStoreMigrated())) {
                 return false;
             }
         } else {
             return true;
         }
-    } else if (UseFactory(key) && ns_ == "cal" && key == "zero" && FactoryStoreMigrated()) {
+    } else if (UseFactory(key) && ns_ == "cal" && key == "zero" &&
+               !FactoryCalibrationMayReadCurrentNvs(FactoryStoreReady(), FactoryStoreMigrated())) {
         return false;
     }
-#endif
+    return NvsReadBlob(nvs_handle_, key.c_str(), value);
+#else
     return ReadNvsBlob(nvs_handle_, key.c_str(), value);
+#endif
 }
 
 bool Settings::SetBlob(const std::string& key, const std::string& value) {
@@ -303,25 +308,28 @@ bool Settings::SetBlob(const std::string& key, const std::string& value) {
     }
     const void* data = value.empty() ? static_cast<const void*>("") : static_cast<const void*>(value.data());
 #if defined(CONFIG_BOARD_TYPE_PUPPY)
-    if (UseFactory(key)) {
-        esp_err_t err = nvs_set_blob(nvs_fab_handle_, key.c_str(), data, value.size());
+    bool factory = false;
+    const nvs_handle_t handle = WriteHandle(key, &factory);
+    if (handle == 0) {
+        return false;
+    }
+    esp_err_t err = nvs_set_blob(handle, key.c_str(), data, value.size());
+    if (err != ESP_OK) {
+        return false;
+    }
+    MarkWritten(factory);
+    if (factory && ns_ == "cal" && key == "zero") {
+        if (nvs_handle_ == 0) {
+            return false;
+        }
+        err = nvs_set_blob(nvs_handle_, key.c_str(), data, value.size());
         if (err != ESP_OK) {
             return false;
         }
-        fab_dirty_ = true;
-        if (ns_ == "cal" && key == "zero") {
-            if (nvs_handle_ == 0) {
-                return false;
-            }
-            err = nvs_set_blob(nvs_handle_, key.c_str(), data, value.size());
-            if (err != ESP_OK) {
-                return false;
-            }
-            dirty_ = true;
-        }
-        return true;
+        dirty_ = true;
     }
-#endif
+    return true;
+#else
     if (nvs_handle_ == 0) {
         return false;
     }
@@ -331,6 +339,7 @@ bool Settings::SetBlob(const std::string& key, const std::string& value) {
     }
     dirty_ = true;
     return true;
+#endif
 }
 
 void Settings::EraseAll() {

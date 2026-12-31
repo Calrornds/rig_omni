@@ -78,6 +78,14 @@ int main() {
            "without nvs_fab, flash is used when nvs is missing");
     Expect(ChooseFactoryZeroPosSource(false, false, false, false, false) == FactoryZeroPosSource::None,
            "without nvs_fab, no valid copy means uncalibrated");
+    Expect(!FactoryCalibrationMayReadCurrentNvs(true, true),
+           "after migration leftover current nvs is not a calibration fallback");
+    Expect(FactoryCalibrationMayReadCurrentNvs(true, false),
+           "before migration current nvs remains a calibration fallback");
+    Expect(FactoryCalibrationMayReadCurrentNvs(false, false),
+           "without nvs_fab current nvs remains a calibration fallback");
+    Expect(ChooseFactoryZeroPosSource(true, true, false, true, true) == FactoryZeroPosSource::Flash,
+           "after migration the chooser still prefers flash over leftover nvs");
 
     if (failures != 0) {
         std::cout << failures << " failed\n";
