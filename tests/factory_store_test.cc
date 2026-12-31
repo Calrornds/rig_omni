@@ -414,12 +414,29 @@ int main() {
 
     HostNvsReset();
     HostNvsSetPartitionPresent(false);
+    HostNvsPutBlob("nvs", "cal", "zero", CalBlob(nvs_cal));
     HostNvsSetOpenFails(true);
     FactoryStoreInit();
     SetMotorFeedback(recalibrated);
-    Expect(WriteZeroPos(), "a failed nvs open still finishes calibration");
+    Expect(!WriteZeroPos(), "a failed nvs open does not report calibration success");
     Expect(HostFlashMatches(recalibrated),
            "a failed nvs save still writes the flash calibration copy");
+    HostNvsSetOpenFails(false);
+    Expect(ReadZeroPos() && MotorsMatch(nvs_cal),
+           "after a failed nvs open the old calibration still wins on the next boot");
+
+    HostNvsReset();
+    SeedCurrentRobot();
+    FactoryStoreInit();
+    HostNvsSetWriteFails(true);
+    SetMotorFeedback(recalibrated);
+    const bool nvs_fail_saved = WriteZeroPos();
+    HostNvsSetWriteFails(false);
+    Expect(nvs_fail_saved, "a failed nvs write still finishes when flash saves");
+    Expect(ReadZeroPos() && MotorsMatch(recalibrated),
+           "after a failed nvs write the new flash calibration wins on the next boot");
+    Expect(HostFlashMatches(recalibrated),
+           "a failed nvs write still stores the new flash calibration");
 
     HostNvsReset();
     HostNvsSetPartitionPresent(false);
@@ -571,24 +588,78 @@ int main() {
     Expect(!CalibrationExitRejected(true, calibrate_mode),
            "a saved calibration still answers true");
 
+    Expect(BootServoReplyWaitMs(20) > 20,
+           "the boot servo reply window is longer than the rx cycle");
+    Expect(BootServoReplyWaitMs(20) == 60,
+           "the boot servo reply window is three rx cycles");
+
+    short timed_fb[kZeroPosCount] = {};
+    int last_wait_ms = 0;
+    const short live_fb[kZeroPosCount] = {1500, 1500, 1500, 1500, 1500};
+    BootCalibrationReadAll(
+        timed_fb, kZeroPosCount, kBootServoReadAttempts, BootServoReplyWaitMs(20),
+        [&](size_t) {},
+        [&](size_t i) -> short {
+            return last_wait_ms > 20 ? live_fb[i] : kServoFeedbackUnknown;
+        },
+        [&](int wait_ms) { last_wait_ms = wait_ms; });
+    Expect(BootCalibrationChooseAction(timed_fb, kZeroPosCount) ==
+               BootCalibrationBootAction::WaitForUser,
+           "a reply that arrives after one rx cycle still counts as known");
+
+    short short_window_fb[kZeroPosCount] = {};
+    last_wait_ms = 0;
+    BootCalibrationReadAll(
+        short_window_fb, kZeroPosCount, kBootServoReadAttempts, 20,
+        [&](size_t) {},
+        [&](size_t i) -> short {
+            return last_wait_ms > 20 ? live_fb[i] : kServoFeedbackUnknown;
+        },
+        [&](int wait_ms) { last_wait_ms = wait_ms; });
+    Expect(BootCalibrationChooseAction(short_window_fb, kZeroPosCount) ==
+               BootCalibrationBootAction::SkipInconclusive,
+           "a 20 ms reply window misses a good servo answer");
+
     const short unknown_fb[kZeroPosCount] = {
         kServoFeedbackUnknown, kServoFeedbackUnknown, kServoFeedbackUnknown,
         kServoFeedbackUnknown, kServoFeedbackUnknown};
-    Expect(!BootCalibrationShouldSkipWait(unknown_fb, kZeroPosCount),
-           "an inconclusive servo read stays uncalibrated");
+    Expect(BootCalibrationReadsNeedRetry(unknown_fb, kZeroPosCount),
+           "an inconclusive servo read retries before the fallback");
+    Expect(BootCalibrationChooseAction(unknown_fb, kZeroPosCount) ==
+               BootCalibrationBootAction::SkipInconclusive,
+           "after the last inconclusive try boot continues instead of hanging");
     const short mixed_fb[kZeroPosCount] = {1500, 1500, kServoFeedbackUnknown, 1500, 1500};
-    Expect(!BootCalibrationShouldSkipWait(mixed_fb, kZeroPosCount),
-           "one missing servo reply stays uncalibrated");
+    Expect(BootCalibrationReadsNeedRetry(mixed_fb, kZeroPosCount),
+           "one missing servo reply retries before the fallback");
+    Expect(BootCalibrationChooseAction(mixed_fb, kZeroPosCount) ==
+               BootCalibrationBootAction::SkipInconclusive,
+           "one missing servo reply cannot hang boot after the last try");
+    const short mixed_out_fb[kZeroPosCount] = {1500, 199, kServoFeedbackUnknown, 1500, 1500};
+    Expect(!BootCalibrationReadsNeedRetry(mixed_out_fb, kZeroPosCount),
+           "one out-of-range servo does not wait on a silent servo");
+    Expect(BootCalibrationChooseAction(mixed_out_fb, kZeroPosCount) ==
+               BootCalibrationBootAction::SkipOutOfRange,
+           "one out-of-range servo plus one silent servo skips the wait");
     const short in_range_fb[kZeroPosCount] = {1500, 1500, 1500, 1500, 1500};
-    Expect(!BootCalibrationShouldSkipWait(in_range_fb, kZeroPosCount),
+    Expect(BootCalibrationChooseAction(in_range_fb, kZeroPosCount) ==
+               BootCalibrationBootAction::WaitForUser,
            "in-range uncalibrated boot still waits for calibration");
     const short out_fb[kZeroPosCount] = {1500, 1500, 199, 1500, 1500};
-    Expect(BootCalibrationShouldSkipWait(out_fb, kZeroPosCount),
+    Expect(BootCalibrationChooseAction(out_fb, kZeroPosCount) ==
+               BootCalibrationBootAction::SkipOutOfRange,
            "an out-of-range servo skips the boot calibration wait");
+    Expect(kBootCalibrationNoticeHoldMs >= 5000,
+           "the skip warning stays up long enough to read");
     Expect(BootClickIgnoredDuringCalibration(1, false),
            "BOOT stays quiet while calibration wait is active");
     Expect(!BootClickIgnoredDuringCalibration(1, true),
            "BOOT stays responsive after the calibration wait is skipped");
+    Expect(BootNvsEraseBlockedDuringCalibration(1),
+           "a 3 s BOOT press cannot erase NVS while calibration mode is on");
+    Expect(!BootNvsEraseBlockedDuringCalibration(0),
+           "the normal 3 s BOOT erase still works outside calibration");
+    Expect(!BootCalibrationWaitSkippedAfterEnter(true),
+           "entering calibration again clears the wait-skipped flag");
 
     HostNvsReset();
     SeedCurrentRobot();

@@ -373,8 +373,7 @@ private:
         boot_button_.OnPressDown([this]() {
             ClearSuppressedBootClickOnPress();
             // 标定模式下不处理长按
-            if (BootClickIgnoredDuringCalibration(LoadCalibrateMode(),
-                                                 boot_calibration_wait_skipped_)) {
+            if (BootNvsEraseBlockedDuringCalibration(LoadCalibrateMode())) {
                 return;
             }
             if (GrokiWakeActive()) {
@@ -397,6 +396,12 @@ private:
                 ESP_LOGI(TAG, "Button released, press duration: %lld ms", (long long)press_duration);
                 
                 if (press_duration >= kLongPressResetMs) {
+                    if (BootNvsEraseBlockedDuringCalibration(LoadCalibrateMode())) {
+                        ESP_LOGW(TAG, "Long press ignored while calibration mode is on");
+                        button_press_start_time_ = 0;
+                        nvs_reset_emotion_shown_ = false;
+                        return;
+                    }
                     ESP_LOGW(TAG, "Long press detected (>3s), resetting NVS...");
                     // 播放提示音（如果可用）
                     auto& app = Application::GetInstance();
@@ -482,6 +487,8 @@ private:
         short mid_pos[] = {1500, 1500, 1500, 1500, 1500};
         if(mode==1 && LoadCalibrateMode()==0){
             //printf("Enter calibration mode\n");
+            boot_calibration_wait_skipped_ = BootCalibrationWaitSkippedAfterEnter(
+                boot_calibration_wait_skipped_);
             StoreCalibrateMode(1);
             CancelWake(GrokiWakeCancelReason::Calibration);
             for(int i=0;i<10;i++){
@@ -497,6 +504,7 @@ private:
             }
             EnableAllMotor(1);
             StoreCalibrateMode(0);
+            boot_calibration_wait_skipped_ = false;
             ApplyDisplayEmotion(display_, "neutral");
         }
     }
@@ -1320,30 +1328,29 @@ public:
         }
 
         short fb[MOTOR_NUM];
-        for (int attempt = 0; attempt < kBootServoReadAttempts; attempt++) {
-            for (int i = 0; i < MOTOR_NUM; i++) {
+        const int reply_wait_ms = BootServoReplyWaitMs(MOTOR_RX_TASK_INTERVAL_MS);
+        BootCalibrationReadAll(
+            fb, MOTOR_NUM, kBootServoReadAttempts, reply_wait_ms,
+            [](size_t i) {
                 motor[i].FbPos = kServoFeedbackUnknown;
                 ReadMotorState(static_cast<uint8_t>(i + 1));
-                vTaskDelay(pdMS_TO_TICKS(MOTOR_RX_TASK_INTERVAL_MS));
-                fb[i] = motor[i].FbPos;
+            },
+            [](size_t i) { return motor[i].FbPos; },
+            [](int wait_ms) { vTaskDelay(pdMS_TO_TICKS(wait_ms)); });
+        const BootCalibrationBootAction boot_action =
+            BootCalibrationChooseAction(fb, MOTOR_NUM);
+        if (boot_action != BootCalibrationBootAction::WaitForUser) {
+            if (boot_action == BootCalibrationBootAction::SkipOutOfRange) {
+                ESP_LOGW(TAG, "A servo is outside %u to %u, skipping calibration wait",
+                         static_cast<unsigned>(kZeroPosMin), static_cast<unsigned>(kZeroPosMax));
+            } else {
+                ESP_LOGW(TAG, "Servo feedback stayed inconclusive, skipping calibration wait");
             }
-            bool all_known = true;
-            for (int i = 0; i < MOTOR_NUM; i++) {
-                if (!ServoFeedbackKnown(fb[i])) {
-                    all_known = false;
-                    break;
-                }
-            }
-            if (all_known) {
-                break;
-            }
-        }
-        if (BootCalibrationShouldSkipWait(fb, MOTOR_NUM)) {
-            ESP_LOGW(TAG, "A servo is outside %u to %u, skipping calibration wait",
-                     static_cast<unsigned>(kZeroPosMin), static_cast<unsigned>(kZeroPosMax));
             if (display != nullptr) {
-                display->ShowNotification(Lang::Strings::CALIBRATION_REJECTED());
+                display->ShowNotification(Lang::Strings::CALIBRATION_REJECTED(),
+                                          kBootCalibrationNoticeMs);
             }
+            vTaskDelay(pdMS_TO_TICKS(kBootCalibrationNoticeHoldMs));
             boot_calibration_wait_skipped_ = true;
             return;
         }

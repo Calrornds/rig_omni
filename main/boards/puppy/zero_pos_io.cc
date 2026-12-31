@@ -12,6 +12,7 @@
 #endif
 
 #include <esp_flash.h>
+#include <nvs.h>
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -40,6 +41,69 @@ static bool SaveZeroPosNvs(const uint32_t* data) {
 static void DropStaleZeroPosNvs() {
     Settings settings("cal", true);
     settings.EraseKey("zero");
+}
+
+static bool ReadStoredNvsZeroPos(uint32_t* data) {
+    if (data == nullptr) {
+        return false;
+    }
+    std::string blob;
+    uint32_t fab_data[MOTOR_NUM] = {0};
+    uint32_t nvs_data[MOTOR_NUM] = {0};
+    bool fab_valid = false;
+    bool nvs_valid = false;
+    if (FactoryStoreReadBlob("cal", "zero", &blob) && blob.size() == sizeof(fab_data)) {
+        memcpy(fab_data, blob.data(), sizeof(fab_data));
+        fab_valid = ZeroPosBlockValid(fab_data, MOTOR_NUM);
+    }
+    const bool factory_ready = FactoryStoreReady();
+    const bool migrated = FactoryStoreMigrated();
+    if (!factory_ready || !migrated) {
+        Settings settings("cal", false);
+        if (settings.GetBlob("zero", &blob) && blob.size() == sizeof(nvs_data)) {
+            memcpy(nvs_data, blob.data(), sizeof(nvs_data));
+            nvs_valid = ZeroPosBlockValid(nvs_data, MOTOR_NUM);
+        }
+    }
+    switch (ChooseFactoryZeroPosSource(factory_ready, migrated, fab_valid, false, nvs_valid)) {
+        case FactoryZeroPosSource::Factory:
+            memcpy(data, fab_data, sizeof(fab_data));
+            return true;
+        case FactoryZeroPosSource::Nvs:
+            memcpy(data, nvs_data, sizeof(nvs_data));
+            return true;
+        case FactoryZeroPosSource::Flash:
+        case FactoryZeroPosSource::None:
+            return false;
+    }
+    return false;
+}
+
+static bool StoredNvsZeroPosMatches(const uint32_t* data) {
+    uint32_t stored[MOTOR_NUM] = {0};
+    return ReadStoredNvsZeroPos(stored) && ZeroPosBlocksEqual(stored, data, MOTOR_NUM);
+}
+
+static bool StoredNvsZeroPosPresent() {
+    uint32_t stored[MOTOR_NUM] = {0};
+    return ReadStoredNvsZeroPos(stored);
+}
+
+static bool NvsCalibrationStoreReadable() {
+    nvs_handle_t handle = 0;
+    if (nvs_open("cal", NVS_READONLY, &handle) != ESP_OK) {
+        return false;
+    }
+    nvs_close(handle);
+    if (!FactoryStoreReady()) {
+        return true;
+    }
+    handle = 0;
+    if (nvs_open_from_partition("nvs_fab", "cal", NVS_READONLY, &handle) != ESP_OK) {
+        return false;
+    }
+    nvs_close(handle);
+    return true;
 }
 
 static bool SaveZeroPosFlash(const uint32_t* data) {
@@ -73,18 +137,25 @@ bool WriteZeroPos(){
     for(int i=0;i<MOTOR_NUM;i++){
         motor[i].ZeroPos = data[i];
     }
-    const bool nvs_saved = SaveZeroPosNvs(data);
+    bool nvs_saved = SaveZeroPosNvs(data) && StoredNvsZeroPosMatches(data);
     if (!nvs_saved) {
         printf("Failed to write zero position to NVS");
     }
     if (ZeroPosShouldDropStaleNvs(nvs_saved)) {
         DropStaleZeroPosNvs();
+        nvs_saved = StoredNvsZeroPosMatches(data);
     }
     const bool flash_saved = SaveZeroPosFlash(data);
     if (!flash_saved) {
         printf("Failed to write zero position to flash");
     }
-    return nvs_saved || flash_saved;
+    if (nvs_saved) {
+        return true;
+    }
+    if (!NvsCalibrationStoreReadable() || StoredNvsZeroPosPresent()) {
+        return false;
+    }
+    return flash_saved;
 }
 
 bool ReadZeroPos(){
